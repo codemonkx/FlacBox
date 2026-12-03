@@ -281,7 +281,10 @@ impl AudioEngine {
                 let decoder = Decoder::new(BufReader::new(file))
                     .map_err(|e| format!("unsupported or corrupt audio: {e}"))?;
                 let duration_ms = decoder.total_duration().map(|d| d.as_millis() as u64);
-                let source = decoder.skip_duration(Duration::from_millis(seek));
+                
+                // Don't apply seek here - let the sink handle it after creation
+                // The seek will be applied by the sink after it's created
+                let source = decoder;
 
                 let mut inner = engine.inner.lock().unwrap_or_else(|p| p.into_inner());
                 if inner.generation != generation {
@@ -296,6 +299,10 @@ impl AudioEngine {
                 let sink =
                     Sink::try_new(handle).map_err(|e| format!("failed to create sink: {e}"))?;
                 sink.set_volume(volume);
+                // Apply seek after sink is created
+                if seek > 0 {
+                    let _ = sink.try_seek(Duration::from_millis(seek));
+                }
                 sink.append(source);
                 if autoplay {
                     sink.play();

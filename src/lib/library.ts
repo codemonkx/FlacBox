@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Album, ArtVariant, Track } from "../types";
+import type { Shortcuts } from "./shortcuts";
 import { isTauri } from "./window";
 
 export interface ScannedTrack {
@@ -28,6 +29,26 @@ export interface PersistedState {
   shuffle?: boolean | null;
   repeat?: "off" | "all" | "one" | null;
   autoplay?: boolean | null;
+  outputDevice?: string | null;
+  shortcuts?: Partial<Shortcuts> | null;
+}
+
+export interface CacheStats {
+  entries: number;
+  bytes: number;
+  path: string;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
 const ARTS: ArtVariant[] = [
@@ -118,4 +139,18 @@ export async function loadPersistedState(): Promise<PersistedState> {
 export async function savePersistedState(state: PersistedState): Promise<void> {
   if (!isTauri) return;
   await invoke("library_save_state", { state });
+}
+
+export async function libraryCacheStats(): Promise<CacheStats | null> {
+  if (!isTauri) return null;
+  try {
+    return await invoke<CacheStats>("library_cache_stats");
+  } catch {
+    return null;
+  }
+}
+
+export async function libraryClearCache(): Promise<void> {
+  if (!isTauri) return;
+  await invoke("library_clear_cache");
 }

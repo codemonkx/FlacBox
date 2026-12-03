@@ -52,4 +52,5 @@ export interface AudioSnapshot {
   error: string | null;
   ended: boolean;
   generation: number;
+  device: string | null;
 }

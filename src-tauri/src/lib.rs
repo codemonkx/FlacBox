@@ -2,7 +2,10 @@ mod audio;
 mod library;
 
 use audio::{AudioEngine, AudioSnapshot};
-use library::{load_state, save_state, scan_paths, PersistedState, ScanResult};
+use library::{
+    cache_stats, clear_cache, load_state, save_state, scan_paths, CacheStats, PersistedState,
+    ScanResult,
+};
 use tauri::State;
 
 struct AppState {
@@ -15,7 +18,12 @@ fn audio_snapshot(state: State<'_, AppState>) -> AudioSnapshot {
 }
 
 #[tauri::command]
-fn audio_open(path: String, seek_ms: Option<u64>, autoplay: Option<bool>, state: State<'_, AppState>) -> Result<AudioSnapshot, String> {
+fn audio_open(
+    path: String,
+    seek_ms: Option<u64>,
+    autoplay: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<AudioSnapshot, String> {
     state.audio.open(path, seek_ms, autoplay.unwrap_or(true))
 }
 
@@ -40,8 +48,31 @@ fn audio_set_volume(volume: f32, state: State<'_, AppState>) -> AudioSnapshot {
 }
 
 #[tauri::command]
-fn library_scan(paths: Vec<String>) -> ScanResult {
-    scan_paths(paths)
+fn audio_list_devices() -> Result<Vec<String>, String> {
+    AudioEngine::list_devices()
+}
+
+#[tauri::command]
+fn audio_set_device(
+    device: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<AudioSnapshot, String> {
+    state.audio.set_device(device)
+}
+
+#[tauri::command]
+fn library_scan(app: tauri::AppHandle, paths: Vec<String>) -> ScanResult {
+    scan_paths(&app, paths)
+}
+
+#[tauri::command]
+fn library_cache_stats(app: tauri::AppHandle) -> CacheStats {
+    cache_stats(&app)
+}
+
+#[tauri::command]
+fn library_clear_cache(app: tauri::AppHandle) -> Result<(), String> {
+    clear_cache(&app)
 }
 
 #[tauri::command]
@@ -68,7 +99,11 @@ pub fn run() {
             audio_pause,
             audio_seek,
             audio_set_volume,
+            audio_list_devices,
+            audio_set_device,
             library_scan,
+            library_cache_stats,
+            library_clear_cache,
             library_load_state,
             library_save_state
         ])

@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use rodio::{
+    cpal::traits::{DeviceTrait, HostTrait},
+    Decoder, OutputStream, OutputStreamHandle, Sink, Source,
+};
 use serde::Serialize;
 
 #[derive(Clone, Serialize)]
@@ -20,6 +23,7 @@ pub struct AudioSnapshot {
     pub error: Option<String>,
     pub ended: bool,
     pub generation: u64,
+    pub device: Option<String>,
 }
 
 struct Inner {
@@ -35,6 +39,7 @@ struct Inner {
     error: Option<String>,
     generation: u64,
     ended: bool,
+    device_name: Option<String>,
 }
 
 // rodio::OutputStream is !Send on some platforms; access is serialized through Mutex.
@@ -61,6 +66,7 @@ impl AudioEngine {
                 error: None,
                 generation: 0,
                 ended: false,
+                device_name: None,
             })),
         }
     }
@@ -69,11 +75,46 @@ impl AudioEngine {
         if inner.handle.is_some() {
             return Ok(());
         }
-        let (stream, handle) = OutputStream::try_default()
-            .map_err(|e| format!("audio output unavailable: {e}"))?;
+        let (stream, handle) = match inner.device_name.clone() {
+            Some(name) => {
+                let host = rodio::cpal::default_host();
+                let chosen = host.output_devices().ok().and_then(|devices| {
+                    devices.into_iter().find(|device| {
+                        device
+                            .name()
+                            .map(|candidate| candidate == name)
+                            .unwrap_or(false)
+                    })
+                });
+                match chosen {
+                    Some(device) => OutputStream::try_from_device(&device)
+                        .map_err(|e| format!("audio output unavailable ({name}): {e}"))?,
+                    None => OutputStream::try_default()
+                        .map_err(|e| format!("audio output unavailable: {e}"))?,
+                }
+            }
+            None => OutputStream::try_default()
+                .map_err(|e| format!("audio output unavailable: {e}"))?,
+        };
         inner._stream = Some(stream);
         inner.handle = Some(handle);
         Ok(())
+    }
+
+    pub fn list_devices() -> Result<Vec<String>, String> {
+        let host = rodio::cpal::default_host();
+        let devices = host
+            .output_devices()
+            .map_err(|e| format!("cannot enumerate audio devices: {e}"))?;
+        let mut names = Vec::new();
+        for device in devices {
+            if let Ok(name) = device.name() {
+                if !name.trim().is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        Ok(names)
     }
 
     fn sync_position(inner: &mut Inner) {
@@ -110,6 +151,7 @@ impl AudioEngine {
             error: inner.error.clone(),
             ended: inner.ended,
             generation: inner.generation,
+            device: inner.device_name.clone(),
         }
     }
 
@@ -255,5 +297,38 @@ impl AudioEngine {
             sink.set_volume(volume);
         }
         Self::snapshot_locked(&mut inner)
+    }
+
+    /// Switch output device. An already-loaded track is reopened on the new
+    /// device at the same position so playback can continue seamlessly.
+    pub fn set_device(&self, name: Option<String>) -> Result<AudioSnapshot, String> {
+        let (path, was_playing, position_ms) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            Self::sync_position(&mut inner);
+            (
+                inner.path.as_ref().map(|p| p.to_string_lossy().to_string()),
+                inner.playing,
+                inner.position_ms,
+            )
+        };
+
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(sink) = inner.sink.take() {
+                sink.stop();
+            }
+            inner.sink = None;
+            inner._stream = None;
+            inner.handle = None;
+            inner.device_name = name;
+            inner.playing = false;
+            inner.last_tick = None;
+            inner.ended = false;
+        }
+
+        match path {
+            Some(path) => self.open(path, Some(position_ms), was_playing),
+            None => Ok(self.snapshot()),
+        }
     }
 }

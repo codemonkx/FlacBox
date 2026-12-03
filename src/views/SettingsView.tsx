@@ -1,4 +1,91 @@
-import { FolderPlus, Trash2, Keyboard, AudioLines, HardDrive } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  AudioLines,
+  FolderPlus,
+  HardDrive,
+  Keyboard,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import type { CacheStats } from "../lib/library";
+import { formatBytes } from "../lib/library";
+import type { ShortcutAction, Shortcuts } from "../lib/shortcuts";
+import {
+  SHORTCUT_LABELS,
+  formatShortcut,
+  keyFromEvent,
+} from "../lib/shortcuts";
+import { cx } from "../lib/cx";
+
+function ShortcutRow({
+  action,
+  value,
+  onChange,
+}: {
+  action: ShortcutAction;
+  value: string;
+  onChange: (key: string) => void;
+}) {
+  const [recording, setRecording] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (recording) buttonRef.current?.focus();
+  }, [recording]);
+
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-white/[0.03] px-2.5 py-1.5">
+      <span className="text-meta text-ink-dim">{SHORTCUT_LABELS[action]}</span>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label={`Change ${SHORTCUT_LABELS[action]} shortcut`}
+        onClick={() => setRecording(true)}
+        onKeyDown={(event) => {
+          if (!recording) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") {
+            setRecording(false);
+            return;
+          }
+          onChange(keyFromEvent(event.nativeEvent));
+          setRecording(false);
+        }}
+        className={cx(
+          "min-w-[68px] rounded-md border px-2 py-0.5 text-center text-meta font-medium transition-colors",
+          recording
+            ? "border-accent-bright bg-accent/10 text-accent-bright"
+            : "border-line bg-white/[0.04] text-ink-soft hover:bg-white/[0.07]",
+        )}
+      >
+        {recording ? "Press…" : formatShortcut(value)}
+      </button>
+    </div>
+  );
+}
+
+/** One card matching the FigCraft Settings columns (557×472, radius 16, #252528). */
+function SettingsCard({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section
+      className={cx(
+        "flex min-w-0 flex-col gap-3 rounded-[16px] border border-line bg-[#252528] p-5",
+        className,
+      )}
+    >
+      {children}
+    </section>
+  );
+}
 
 export function SettingsView({
   trackCount,
@@ -6,62 +93,227 @@ export function SettingsView({
   onImport,
   onClearLibrary,
   importing,
+  missingPaths,
+  onRemoveMissing,
+  devices,
+  outputDevice,
+  onSelectDevice,
+  onRefreshDevices,
+  cacheStats,
+  onRefreshCache,
+  onClearCache,
+  shortcuts,
+  onChangeShortcut,
+  onResetShortcuts,
 }: {
   trackCount: number;
   queueCount: number;
   onImport: () => void;
   onClearLibrary: () => void;
   importing: boolean;
+  missingPaths: string[];
+  onRemoveMissing: () => void;
+  devices: string[];
+  outputDevice: string | null;
+  onSelectDevice: (device: string | null) => void;
+  onRefreshDevices: () => void;
+  cacheStats: CacheStats | null;
+  onRefreshCache: () => void;
+  onClearCache: () => void;
+  shortcuts: Shortcuts;
+  onChangeShortcut: (action: ShortcutAction, key: string) => void;
+  onResetShortcuts: () => void;
 }) {
+  const deviceOptions =
+    outputDevice && !devices.includes(outputDevice)
+      ? [outputDevice, ...devices]
+      : devices;
+
   return (
     <div className="flex flex-col gap-6 px-8 pb-7 pt-6">
       <h1 className="text-page text-ink">Settings</h1>
 
-      <section className="flex flex-col gap-3 rounded-card border border-line bg-glass-soft p-5">
-        <div className="flex items-center gap-2 text-row-strong text-ink">
-          <HardDrive size={14} strokeWidth={1.5} className="text-ink-dim" />
-          Local Library
-        </div>
-        <p className="text-body text-ink-dim">
-          FlacBox is a local-only player. Import audio files from your machine. No playlists, folder-tree browsing, or metadata/tag editing.
-        </p>
-        <div className="flex items-center gap-3 text-meta text-ink-faint">
-          <span>{trackCount} tracks</span>
-          <span>•</span>
-          <span>{queueCount} queued</span>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={onImport} disabled={importing} className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white/[0.04] px-4 text-body font-medium text-ink-soft hover:bg-white/[0.07] disabled:opacity-60">
-            <FolderPlus size={13} strokeWidth={1.5} /> {importing ? "Importing…" : "Import Files"}
-          </button>
-          <button type="button" onClick={onClearLibrary} className="flex h-9 items-center gap-2 rounded-lg border border-line px-4 text-body font-medium text-accent-bright hover:bg-accent/10">
-            <Trash2 size={13} strokeWidth={1.5} /> Clear Local Library
-          </button>
-        </div>
-      </section>
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <SettingsCard>
+          <div className="flex items-center gap-2 text-row-strong text-ink">
+            <AudioLines size={14} strokeWidth={1.5} className="text-ink-dim" />
+            Audio Playback
+          </div>
+          <p className="text-body text-ink-dim">
+            Playback uses <span className="text-ink-soft">WASAPI</span> on Windows
+            and <span className="text-ink-soft">PipeWire</span> on Linux through
+            the native audio backend. Switching devices keeps the current track
+            and position.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={outputDevice ?? ""}
+              onChange={(event) => onSelectDevice(event.target.value || null)}
+              aria-label="Output device"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-white/[0.04] px-3 text-body text-ink-soft focus:border-line-bright focus:outline-none"
+            >
+              <option value="">System default</option>
+              {deviceOptions.map((device) => (
+                <option key={device} value={device}>
+                  {device}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={onRefreshDevices}
+              className="grid h-9 w-9 place-items-center rounded-lg border border-line text-ink-dim hover:bg-white/[0.07] hover:text-ink-soft"
+              aria-label="Refresh output devices"
+              title="Refresh output devices"
+            >
+              <RefreshCw size={13} strokeWidth={1.5} />
+            </button>
+          </div>
+          {devices.length === 0 ? (
+            <span className="text-meta text-ink-faint">
+              No selectable output devices reported by the system.
+            </span>
+          ) : null}
 
-      <section className="flex flex-col gap-3 rounded-card border border-line bg-glass-soft p-5">
-        <div className="flex items-center gap-2 text-row-strong text-ink">
-          <AudioLines size={14} strokeWidth={1.5} className="text-ink-dim" />
-          Audio Engine
-        </div>
-        <p className="text-body text-ink-dim">
-          Playback uses <span className="text-ink-soft">WASAPI</span> on Windows and <span className="text-ink-soft">PipeWire</span> on Linux through the native audio backend. Output device selection is not yet exposed.
-        </p>
-      </section>
+          <div className="mt-1 h-px w-full bg-line" />
 
-      <section className="flex flex-col gap-3 rounded-card border border-line bg-glass-soft p-5">
-        <div className="flex items-center gap-2 text-row-strong text-ink">
-          <Keyboard size={14} strokeWidth={1.5} className="text-ink-dim" />
-          Shortcuts
-        </div>
-        <div className="grid grid-cols-2 gap-2 text-body text-ink-dim">
-          <div><span className="text-ink-soft">Space</span> — Play/Pause</div>
-          <div><span className="text-ink-soft">N</span> — Next track</div>
-          <div><span className="text-ink-soft">P</span> — Previous track</div>
-          <div><span className="text-ink-soft">← / →</span> — Seek ±5s</div>
-        </div>
-      </section>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-row-strong text-ink">
+              <Keyboard size={14} strokeWidth={1.5} className="text-ink-dim" />
+              Shortcuts
+            </div>
+            <button
+              type="button"
+              onClick={onResetShortcuts}
+              className="flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-meta font-medium text-ink-dim hover:bg-white/[0.07] hover:text-ink-soft"
+            >
+              <RotateCcw size={12} strokeWidth={1.5} /> Reset
+            </button>
+          </div>
+          <p className="text-body text-ink-dim">
+            Click a shortcut, then press a key to rebind it. Shortcuts are
+            disabled while typing in search or text fields.
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {(Object.keys(shortcuts) as ShortcutAction[]).map((action) => (
+              <ShortcutRow
+                key={action}
+                action={action}
+                value={shortcuts[action]}
+                onChange={(key) => onChangeShortcut(action, key)}
+              />
+            ))}
+          </div>
+        </SettingsCard>
+
+        <SettingsCard>
+          <div className="flex items-center gap-2 text-row-strong text-ink">
+            <HardDrive size={14} strokeWidth={1.5} className="text-ink-dim" />
+            Library &amp; Storage
+          </div>
+          <p className="text-body text-ink-dim">
+            FlacBox is a local-only player. Import audio files from your machine.
+            No playlists, folder-tree browsing, or metadata/tag editing.
+          </p>
+          <div className="flex items-center gap-3 text-meta text-ink-faint">
+            <span>{trackCount} tracks</span>
+            <span>•</span>
+            <span>{queueCount} queued</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onImport}
+              disabled={importing}
+              className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white/[0.04] px-4 text-body font-medium text-ink-soft hover:bg-white/[0.07] disabled:opacity-60"
+            >
+              <FolderPlus size={13} strokeWidth={1.5} />{" "}
+              {importing ? "Importing…" : "Import Files"}
+            </button>
+            <button
+              type="button"
+              onClick={onClearLibrary}
+              className="flex h-9 items-center gap-2 rounded-lg border border-line px-4 text-body font-medium text-accent-bright hover:bg-accent/10"
+            >
+              <Trash2 size={13} strokeWidth={1.5} /> Clear Local Library
+            </button>
+          </div>
+
+          {missingPaths.length > 0 ? (
+            <div className="flex flex-col gap-2 rounded-lg border border-amber-400/25 bg-amber-400/[0.06] p-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2 text-body font-medium text-amber-200">
+                  <AlertTriangle size={13} strokeWidth={1.5} />
+                  {missingPaths.length} missing{" "}
+                  {missingPaths.length === 1 ? "file" : "files"}
+                </span>
+                <button
+                  type="button"
+                  onClick={onRemoveMissing}
+                  className="rounded-md border border-line px-2.5 py-1 text-meta font-medium text-accent-bright hover:bg-accent/10"
+                >
+                  Remove from library
+                </button>
+              </div>
+              <ul className="scrollbar-slim max-h-24 overflow-y-auto text-meta text-ink-faint">
+                {missingPaths.slice(0, 20).map((path) => (
+                  <li key={path} className="truncate" title={path}>
+                    {path}
+                  </li>
+                ))}
+              </ul>
+              {missingPaths.length > 20 ? (
+                <span className="text-micro text-ink-faint">
+                  and {missingPaths.length - 20} more…
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="mt-1 h-px w-full bg-line" />
+
+          <div className="flex items-center gap-2 text-row-strong text-ink">
+            <HardDrive size={14} strokeWidth={1.5} className="text-ink-dim" />
+            Metadata Cache
+          </div>
+          <p className="text-body text-ink-dim">
+            Metadata and embedded artwork are cached by file path, size, and
+            modified time, so reopening a library does not re-read every audio
+            file.
+          </p>
+          <div className="flex items-center gap-3 text-meta text-ink-faint">
+            <span>
+              {cacheStats
+                ? `${cacheStats.entries} cached ${
+                    cacheStats.entries === 1 ? "file" : "files"
+                  }`
+                : "Cache unavailable"}
+            </span>
+            {cacheStats ? (
+              <>
+                <span>•</span>
+                <span>{formatBytes(cacheStats.bytes)}</span>
+              </>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onRefreshCache}
+              className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white/[0.04] px-4 text-body font-medium text-ink-soft hover:bg-white/[0.07]"
+            >
+              <RefreshCw size={13} strokeWidth={1.5} /> Refresh
+            </button>
+            <button
+              type="button"
+              onClick={onClearCache}
+              className="flex h-9 items-center gap-2 rounded-lg border border-line px-4 text-body font-medium text-accent-bright hover:bg-accent/10"
+            >
+              <Trash2 size={13} strokeWidth={1.5} /> Clear Cache
+            </button>
+          </div>
+        </SettingsCard>
+      </div>
     </div>
   );
 }

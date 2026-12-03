@@ -1,5 +1,6 @@
-import { useEffect } from "react";
-import { X } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { DragEvent } from "react";
+import { GripVertical, X } from "lucide-react";
 import type { Track } from "../types";
 import { AlbumArt } from "./AlbumArt";
 import { Equalizer } from "./Equalizer";
@@ -10,19 +11,71 @@ function QueueRow({
   index,
   muted,
   onRemove,
+  draggable = false,
+  dragging = false,
+  dragOver = false,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
 }: {
   track: Track;
   index: number;
   muted?: boolean;
   onRemove?: () => void;
+  draggable?: boolean;
+  dragging?: boolean;
+  dragOver?: boolean;
+  onDragStart?: () => void;
+  onDragOver?: () => void;
+  onDrop?: () => void;
+  onDragEnd?: () => void;
 }) {
   return (
     <div
+      draggable={draggable}
+      onDragStart={
+        draggable
+          ? (event: DragEvent<HTMLDivElement>) => {
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData("text/plain", String(index));
+              onDragStart?.();
+            }
+          : undefined
+      }
+      onDragOver={
+        draggable
+          ? (event: DragEvent<HTMLDivElement>) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              onDragOver?.();
+            }
+          : undefined
+      }
+      onDrop={
+        draggable
+          ? (event: DragEvent<HTMLDivElement>) => {
+              event.preventDefault();
+              onDrop?.();
+            }
+          : undefined
+      }
+      onDragEnd={draggable ? () => onDragEnd?.() : undefined}
       className={cx(
         "group flex items-center gap-2.5 rounded-lg px-2 transition-colors hover:bg-white/[0.07]",
         muted ? "h-12" : "h-[50px]",
+        dragging && "opacity-40",
+        dragOver && !dragging && "bg-white/[0.09] ring-1 ring-accent/70",
       )}
     >
+      {draggable ? (
+        <span
+          aria-hidden="true"
+          className="grid h-6 w-4 shrink-0 cursor-grab place-items-center text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
+        >
+          <GripVertical size={12} strokeWidth={1.5} />
+        </span>
+      ) : null}
       <AlbumArt
         variant={track.art} coverDataUrl={track.coverDataUrl}
         className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
@@ -59,6 +112,7 @@ export function UpNextDrawer({
   current,
   queue,
   onRemove,
+  onReorder,
   onClear,
   history,
   autoplay,
@@ -69,11 +123,14 @@ export function UpNextDrawer({
   current: Track | null;
   queue: Track[];
   onRemove: (id: string) => void;
+  onReorder: (from: number, to: number) => void;
   onClear: () => void;
   history: Track[];
   autoplay: boolean;
   onToggleAutoplay: () => void;
 }) {
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -131,7 +188,7 @@ export function UpNextDrawer({
             <span className="flex min-w-0 flex-1 flex-col gap-px">
               <span className="text-[12px] font-semibold leading-4 text-ink">Autoplay</span>
               <span className="truncate text-[11px] leading-[14px] tracking-[-0.01em] text-ink-faint">
-                Continue with local library when queue ends
+                Continue with similar local tracks when queue ends
               </span>
             </span>
             <span
@@ -168,7 +225,12 @@ export function UpNextDrawer({
         ) : null}
 
         <div className="flex flex-col gap-1">
-          <span className="text-micro text-ink-faint">PLAYING NEXT</span>
+          <div className="flex items-center justify-between">
+            <span className="text-micro text-ink-faint">PLAYING NEXT</span>
+            {queue.length > 1 ? (
+              <span className="text-micro text-ink-faint/70">Drag to reorder</span>
+            ) : null}
+          </div>
           {queue.length === 0 ? (
             <p className="px-2 py-3 text-meta text-ink-faint">
               Nothing queued. Import tracks or pick a track to keep the music going.
@@ -179,6 +241,25 @@ export function UpNextDrawer({
                 key={`${track.id}-${index}`}
                 track={track}
                 index={index}
+                draggable
+                dragging={dragIndex === index}
+                dragOver={overIndex === index}
+                onDragStart={() => {
+                  setDragIndex(index);
+                  setOverIndex(index);
+                }}
+                onDragOver={() => setOverIndex(index)}
+                onDrop={() => {
+                  if (dragIndex !== null && dragIndex !== index) {
+                    onReorder(dragIndex, index);
+                  }
+                  setDragIndex(null);
+                  setOverIndex(null);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setOverIndex(null);
+                }}
                 onRemove={() => onRemove(track.id)}
               />
             ))

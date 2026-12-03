@@ -11,6 +11,7 @@ const empty: AudioSnapshot = {
   error: null,
   ended: false,
   generation: 0,
+  device: null,
 };
 
 export async function audioSnapshot(): Promise<AudioSnapshot> {
@@ -45,4 +46,20 @@ export async function audioSeek(positionMs: number): Promise<AudioSnapshot | nul
 export async function audioSetVolume(volume: number): Promise<AudioSnapshot | null> {
   if (!isTauri) return null;
   return invoke<AudioSnapshot>("audio_set_volume", { volume });
+}
+
+export async function audioListDevices(): Promise<string[]> {
+  if (!isTauri) return [];
+  try {
+    return await invoke<string[]>("audio_list_devices");
+  } catch {
+    return [];
+  }
+}
+
+export async function audioSetDevice(
+  device: string | null,
+): Promise<AudioSnapshot | null> {
+  if (!isTauri) return null;
+  return invoke<AudioSnapshot>("audio_set_device", { device });
 }

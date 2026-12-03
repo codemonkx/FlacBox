@@ -14,9 +14,11 @@ import { AlbumsView } from "../views/AlbumsView";
 import { SettingsView } from "../views/SettingsView";
 import { isTauri } from "../lib/window";
 import {
+  audioListDevices,
   audioOpen,
   audioPause,
   audioSeek,
+  audioSetDevice,
   audioSetVolume,
   audioSnapshot,
   audioToggle,
@@ -24,11 +26,22 @@ import {
 import {
   buildAlbums,
   formatDuration,
+  libraryCacheStats,
+  libraryClearCache,
   loadPersistedState,
   pickAudioFiles,
   savePersistedState,
   scanPaths,
+  type CacheStats,
 } from "../lib/library";
+import { moveItem } from "../lib/queue";
+import {
+  DEFAULT_SHORTCUTS,
+  keyFromEvent,
+  mergeShortcuts,
+  type ShortcutAction,
+  type Shortcuts,
+} from "../lib/shortcuts";
 
 export function AppShell() {
   const [view, setView] = useState<ViewId>("recent");
@@ -46,6 +59,11 @@ export function AppShell() {
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>("off");
   const [autoplay, setAutoplay] = useState(true);
+  const [missingPaths, setMissingPaths] = useState<string[]>([]);
+  const [shortcuts, setShortcuts] = useState<Shortcuts>(DEFAULT_SHORTCUTS);
+  const [outputDevice, setOutputDevice] = useState<string | null>(null);
+  const [devices, setDevices] = useState<string[]>([]);
+  const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [search, setSearch] = useState("");
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const tracksRef = useRef<Track[]>([]);
@@ -82,6 +100,8 @@ export function AppShell() {
     shuffle?: boolean;
     repeat?: RepeatMode;
     autoplay?: boolean;
+    outputDevice?: string | null;
+    shortcuts?: Shortcuts;
   }) => {
     try {
       await savePersistedState({
@@ -91,6 +111,8 @@ export function AppShell() {
         shuffle: next.shuffle,
         repeat: next.repeat,
         autoplay: next.autoplay,
+        outputDevice: next.outputDevice,
+        shortcuts: next.shortcuts,
         tracks: next.tracks?.map((t) => ({
           id: t.id,
           path: t.path ?? t.id,
@@ -169,6 +191,22 @@ export function AppShell() {
     return list[nextIdx];
   }, [shuffle]);
 
+  /** Pick a nearby track for autoplay: same artist, then same album, then any. */
+  const pickSimilar = useCallback((list: Track[], current: Track | null) => {
+    const pool = list.filter((t) => t.id !== current?.id);
+    if (pool.length === 0) return null;
+    if (shuffle) return pool[Math.floor(Math.random() * pool.length)];
+    if (!current) return pool[0];
+    const sameArtist = pool.filter((t) => t.artist === current.artist);
+    const sameAlbum = pool.filter((t) => t.album === current.album);
+    const candidates = sameArtist.length
+      ? sameArtist
+      : sameAlbum.length
+        ? sameAlbum
+        : pool;
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }, [shuffle]);
+
   const playNext = useCallback(async (opts?: { fromEnded?: boolean }) => {
     const fromEnded = opts?.fromEnded ?? false;
     const cur = currentRef.current;
@@ -192,10 +230,10 @@ export function AppShell() {
       next = shuffle ? pickFromList(list, cur, 1) : list[0];
     }
     if (!next && fromEnded && autoplay) {
-      next = shuffle ? pickFromList(list, cur, 1) : list[0];
+      next = pickSimilar(list, cur);
     }
     if (next) await playTrack(next);
-  }, [autoplay, pickFromList, playTrack, repeat, shuffle]);
+  }, [autoplay, pickFromList, pickSimilar, playTrack, repeat, shuffle]);
 
   const playPrev = useCallback(async () => {
     if (positionMs > 3000) {
@@ -233,6 +271,20 @@ export function AppShell() {
           setRepeat(persisted.repeat);
         }
         if (typeof persisted.autoplay === "boolean") setAutoplay(persisted.autoplay);
+        if (persisted.shortcuts) setShortcuts(mergeShortcuts(persisted.shortcuts));
+        if (typeof persisted.outputDevice === "string" && persisted.outputDevice.trim()) {
+          setOutputDevice(persisted.outputDevice);
+          try {
+            const snap = await audioSetDevice(persisted.outputDevice);
+            if (snap?.generation) generationRef.current = snap.generation;
+          } catch {
+            // The saved device may no longer exist; fall back to the system default.
+          }
+        }
+        const availableDevices = await audioListDevices();
+        if (mounted) setDevices(availableDevices);
+        const cached = await libraryCacheStats();
+        if (mounted) setCacheStats(cached);
 
         const persistedTracks = (persisted.tracks ?? []).map((t) => ({
           id: t.id,
@@ -255,7 +307,10 @@ export function AppShell() {
           .map((t) => (t.path ? rescannedByPath.get(t.path) ?? t : t))
           .filter((t) => !t.path || !skippedSet.has(t.path));
         if (merged.length > 0) setTracks(merged);
-        if (restored.skipped.length > 0) setError(`${restored.skipped.length} saved track(s) could not be found.`);
+        if (restored.skipped.length > 0) {
+          setMissingPaths(restored.skipped);
+          setError(`${restored.skipped.length} saved track(s) could not be found.`);
+        }
 
         const byPath = new Map(merged.map((t) => [t.path, t]));
         const last = persisted.lastPath ? byPath.get(persisted.lastPath) : undefined;
@@ -305,10 +360,12 @@ export function AppShell() {
         shuffle,
         repeat,
         autoplay,
+        outputDevice,
+        shortcuts,
       });
     }, 500);
     return () => window.clearTimeout(t);
-  }, [volume, current?.path, queue, tracks, shuffle, repeat, autoplay, persist]);
+  }, [volume, current?.path, queue, tracks, shuffle, repeat, autoplay, outputDevice, shortcuts, persist]);
 
 
   const handleImport = useCallback(async () => {
@@ -330,6 +387,10 @@ export function AppShell() {
         for (const t of result.tracks) byId.set(t.id, t);
         return [...byId.values()];
       });
+      const importedPaths = new Set(result.tracks.map((t) => t.path));
+      setMissingPaths((prev) => prev.filter((path) => !importedPaths.has(path)));
+      const stats = await libraryCacheStats();
+      if (stats) setCacheStats(stats);
       if (!currentRef.current) {
         await playTrack(result.tracks[0]);
       } else {
@@ -378,32 +439,102 @@ export function AppShell() {
     setDurationMs(0);
     setSelectedAlbumId(null);
     setError(null);
+    setMissingPaths([]);
     generationRef.current = 0;
     handledEndRef.current = null;
-    await persist({ volume, lastPath: null, queuePaths: [], tracks: [], shuffle, repeat, autoplay });
-  }, [autoplay, persist, repeat, shuffle, volume]);
+    await persist({ volume, lastPath: null, queuePaths: [], tracks: [], shuffle, repeat, autoplay, outputDevice, shortcuts });
+  }, [autoplay, outputDevice, persist, repeat, shortcuts, shuffle, volume]);
+
+  const handleRemoveMissing = useCallback(async () => {
+    if (missingPaths.length === 0) return;
+    const missing = new Set(missingPaths);
+    setTracks((prev) => prev.filter((t) => !t.path || !missing.has(t.path)));
+    setQueue((prev) => prev.filter((t) => !t.path || !missing.has(t.path)));
+    setHistory((prev) => prev.filter((t) => !t.path || !missing.has(t.path)));
+    if (currentRef.current?.path && missing.has(currentRef.current.path)) {
+      await audioPause().catch(() => null);
+      setCurrentId(null);
+      setPlaying(false);
+      setPositionMs(0);
+      setDurationMs(0);
+    }
+    setMissingPaths([]);
+    setError(null);
+  }, [missingPaths]);
+
+  const handleReorderQueue = useCallback((from: number, to: number) => {
+    setQueue((prev) => moveItem(prev, from, to));
+  }, []);
+
+  const handleSelectDevice = useCallback(async (device: string | null) => {
+    setOutputDevice(device);
+    try {
+      const snap = await audioSetDevice(device);
+      if (snap?.generation) generationRef.current = snap.generation;
+      applySnapshot(snap);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [applySnapshot]);
+
+  const handleRefreshDevices = useCallback(async () => {
+    setDevices(await audioListDevices());
+  }, []);
+
+  const handleRefreshCache = useCallback(async () => {
+    setCacheStats(await libraryCacheStats());
+  }, []);
+
+  const handleClearCache = useCallback(async () => {
+    try {
+      await libraryClearCache();
+      setCacheStats(await libraryCacheStats());
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  const handleChangeShortcut = useCallback((action: ShortcutAction, key: string) => {
+    setShortcuts((prev) => ({ ...prev, [action]: key }));
+  }, []);
+
+  const handleResetShortcuts = useCallback(() => {
+    setShortcuts(DEFAULT_SHORTCUTS);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || target?.isContentEditable) return;
-      if (e.code === "Space") {
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      if (e.repeat) return;
+      const key = keyFromEvent(e);
+      if (key === shortcuts.togglePlay) {
         e.preventDefault();
         void handleTogglePlay();
-      } else if (e.key.toLowerCase() === "n") {
+      } else if (key === shortcuts.next) {
+        e.preventDefault();
         void playNext();
-      } else if (e.key.toLowerCase() === "p") {
+      } else if (key === shortcuts.prev) {
+        e.preventDefault();
         void playPrev();
-      } else if (e.key === "ArrowRight") {
-        void handleSeek(Math.min((durationMs || current?.durationMs || 0), positionMs + 5000));
-      } else if (e.key === "ArrowLeft") {
+      } else if (key === shortcuts.seekForward) {
+        e.preventDefault();
+        void handleSeek(Math.min(durationMs || current?.durationMs || 0, positionMs + 5000));
+      } else if (key === shortcuts.seekBackward) {
+        e.preventDefault();
         void handleSeek(Math.max(0, positionMs - 5000));
+      } else if (key === shortcuts.volumeUp) {
+        e.preventDefault();
+        void handleVolume(Math.min(1, volume + 0.05));
+      } else if (key === shortcuts.volumeDown) {
+        e.preventDefault();
+        void handleVolume(Math.max(0, volume - 0.05));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleTogglePlay, playNext, playPrev, handleSeek, positionMs, durationMs, current?.durationMs]);
+  }, [shortcuts, handleTogglePlay, playNext, playPrev, handleSeek, handleVolume, positionMs, durationMs, current?.durationMs, volume]);
 
   return (
     <div className="h-full w-full bg-transparent">
@@ -439,6 +570,21 @@ export function AppShell() {
 
           {error ? (
             <div className="border-b border-line bg-accent/10 px-6 py-2 text-body text-accent-bright">{error}</div>
+          ) : null}
+
+          {missingPaths.length > 0 ? (
+            <div className="flex items-center justify-between gap-3 border-b border-line bg-amber-400/[0.06] px-6 py-2 text-body text-amber-200">
+              <span className="truncate">
+                {missingPaths.length} track(s) from your saved library are missing.
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleRemoveMissing()}
+                className="shrink-0 rounded-md border border-line px-2.5 py-1 text-meta font-medium text-accent-bright hover:bg-accent/10"
+              >
+                Remove from library
+              </button>
+            </div>
           ) : null}
 
           <div className="min-h-0 flex-1 overflow-y-auto scrollbar-slim">
@@ -498,6 +644,18 @@ export function AppShell() {
                 onImport={handleImport}
                 onClearLibrary={() => void handleClearLibrary()}
                 importing={busy}
+                missingPaths={missingPaths}
+                onRemoveMissing={() => void handleRemoveMissing()}
+                devices={devices}
+                outputDevice={outputDevice}
+                onSelectDevice={(device) => void handleSelectDevice(device)}
+                onRefreshDevices={() => void handleRefreshDevices()}
+                cacheStats={cacheStats}
+                onRefreshCache={() => void handleRefreshCache()}
+                onClearCache={() => void handleClearCache()}
+                shortcuts={shortcuts}
+                onChangeShortcut={handleChangeShortcut}
+                onResetShortcuts={handleResetShortcuts}
               />
             ) : null}
           </div>
@@ -508,6 +666,7 @@ export function AppShell() {
             current={current}
             queue={queue}
             onRemove={(id) => setQueue((q) => q.filter((t) => t.id !== id))}
+            onReorder={handleReorderQueue}
             onClear={() => setQueue([])}
             history={history}
             autoplay={autoplay}

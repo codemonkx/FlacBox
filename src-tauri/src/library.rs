@@ -1,16 +1,18 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 use base64::Engine as _;
 use lofty::picture::MimeType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
-#[derive(Clone, Serialize, serde::Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedTrack {
     pub id: String,
@@ -31,6 +33,30 @@ pub struct ScanResult {
     pub skipped: Vec<String>,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheStats {
+    pub entries: usize,
+    pub bytes: u64,
+    pub path: String,
+}
+
+/// One cached scan of a file on disk. Keyed by the file path.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheEntry {
+    mtime_ms: u64,
+    size: u64,
+    title: String,
+    artist: String,
+    album: String,
+    duration_ms: u64,
+    codec: String,
+    art: String,
+    cover_file: Option<String>,
+    cover_mime: Option<String>,
+}
+
 fn art_from_seed(seed: &str) -> String {
     const ARTS: [&str; 11] = [
         "sunset", "blonde", "currents", "after-hours", "orange", "spaces", "violet", "gold", "mint",
@@ -44,20 +70,77 @@ fn art_from_seed(seed: &str) -> String {
     ARTS[(hash as usize) % ARTS.len()].to_string()
 }
 
-fn cover_data_url(tagged: &lofty::file::TaggedFile) -> Option<String> {
+fn mime_label(mime: &MimeType) -> String {
+    match mime {
+        MimeType::Jpeg => "image/jpeg",
+        MimeType::Png => "image/png",
+        MimeType::Gif => "image/gif",
+        MimeType::Bmp => "image/bmp",
+        MimeType::Tiff => "image/tiff",
+        MimeType::Unknown(m) if !m.as_str().trim().is_empty() => m.as_str(),
+        _ => "image/jpeg",
+    }
+    .to_string()
+}
+
+fn extract_cover(tagged: &lofty::file::TaggedFile) -> Option<(Vec<u8>, String)> {
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
     let pic = tag.pictures().first()?;
-    let mime = match pic.mime_type() {
-        Some(MimeType::Jpeg) => "image/jpeg",
-        Some(MimeType::Png) => "image/png",
-        Some(MimeType::Gif) => "image/gif",
-        Some(MimeType::Bmp) => "image/bmp",
-        Some(MimeType::Tiff) => "image/tiff",
-        Some(MimeType::Unknown(m)) => m.as_str(),
-        _ => "image/jpeg",
+    Some((pic.data().to_vec(), mime_label(pic.mime_type()?)))
+}
+
+fn cover_data_url(bytes: &[u8], mime: &str) -> String {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{b64}")
+}
+
+fn hash_path(value: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in value.bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn cover_file_name(path: &str) -> String {
+    format!("{}.cover", hash_path(path))
+}
+
+fn cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let mut dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app data dir unavailable: {e}"))?;
+    dir.push("cache");
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create cache dir: {e}"))?;
+    Ok(dir)
+}
+
+fn load_cache_map(dir: &Path) -> HashMap<String, CacheEntry> {
+    let path = dir.join("index.json");
+    let Ok(bytes) = fs::read(path) else {
+        return HashMap::new();
     };
-    let b64 = base64::engine::general_purpose::STANDARD.encode(pic.data());
-    Some(format!("data:{mime};base64,{b64}"))
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_cache_map(dir: &Path, cache: &HashMap<String, CacheEntry>) -> Result<(), String> {
+    let path = dir.join("index.json");
+    let bytes = serde_json::to_vec(cache).map_err(|e| e.to_string())?;
+    fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
+fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let mtime_ms = modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
+    Some((mtime_ms, meta.len()))
+}
+
+fn read_cover_data_url(dir: &Path, file: &str, mime: &str) -> Option<String> {
+    let bytes = fs::read(dir.join(file)).ok()?;
+    Some(cover_data_url(&bytes, mime))
 }
 
 fn codec_label(path: &Path, props: &lofty::properties::FileProperties) -> String {
@@ -83,15 +166,51 @@ fn codec_label(path: &Path, props: &lofty::properties::FileProperties) -> String
     parts.join(" ")
 }
 
-pub fn scan_paths(paths: Vec<String>) -> ScanResult {
+pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
     let mut tracks = Vec::new();
     let mut skipped = Vec::new();
+
+    let cache_root = cache_dir(app).ok();
+    let cover_root = cache_root.as_ref().map(|dir| dir.join("covers"));
+    let mut cache = cache_root
+        .as_ref()
+        .map(|dir| load_cache_map(dir))
+        .unwrap_or_default();
+    let mut dirty = false;
+
     for raw in paths {
         let path = PathBuf::from(&raw);
         if !path.is_file() {
             skipped.push(raw);
             continue;
         }
+
+        let stamp = file_stamp(&path);
+
+        // Fast path: unchanged file, reuse the cached metadata and cover.
+        if let (Some((mtime_ms, size)), Some(entry)) = (stamp, cache.get(&raw)) {
+            if entry.mtime_ms == mtime_ms && entry.size == size {
+                let cover_data_url = match (&cover_root, &entry.cover_file, &entry.cover_mime) {
+                    (Some(dir), Some(file), Some(mime)) => {
+                        read_cover_data_url(dir, file, mime)
+                    }
+                    _ => None,
+                };
+                tracks.push(ScannedTrack {
+                    id: raw.clone(),
+                    path: raw.clone(),
+                    title: entry.title.clone(),
+                    artist: entry.artist.clone(),
+                    album: entry.album.clone(),
+                    duration_ms: entry.duration_ms,
+                    codec: entry.codec.clone(),
+                    art: entry.art.clone(),
+                    cover_data_url,
+                });
+                continue;
+            }
+        }
+
         let tagged = match Probe::open(&path).and_then(|p| p.read()) {
             Ok(t) => t,
             Err(_) => {
@@ -123,25 +242,100 @@ pub fn scan_paths(paths: Vec<String>) -> ScanResult {
             .unwrap_or_else(|| "Unknown album".to_string());
 
         let codec = codec_label(&path, props);
-        let id = path.to_string_lossy().to_string();
         let art = art_from_seed(&album);
-        let cover_data_url = cover_data_url(&tagged);
+
+        let (track_cover, cover_file, cover_mime) = match extract_cover(&tagged) {
+            Some((bytes, mime)) => {
+                let mut file_name = None;
+                if let Some(dir) = &cover_root {
+                    let name = cover_file_name(&raw);
+                    if fs::create_dir_all(dir).is_ok() && fs::write(dir.join(&name), &bytes).is_ok() {
+                        file_name = Some(name);
+                    }
+                }
+                (Some(cover_data_url(&bytes, &mime)), file_name, Some(mime))
+            }
+            None => {
+                // Drop any cover left from a previous scan of the same path.
+                if let Some(previous) = cache.get(&raw) {
+                    if let (Some(dir), Some(file)) = (&cover_root, &previous.cover_file) {
+                        let _ = fs::remove_file(dir.join(file));
+                    }
+                }
+                (None, None, None)
+            }
+        };
+
+        if let Some((mtime_ms, size)) = stamp {
+            cache.insert(
+                raw.clone(),
+                CacheEntry {
+                    mtime_ms,
+                    size,
+                    title: title.clone(),
+                    artist: artist.clone(),
+                    album: album.clone(),
+                    duration_ms,
+                    codec: codec.clone(),
+                    art: art.clone(),
+                    cover_file,
+                    cover_mime,
+                },
+            );
+            dirty = true;
+        }
+
         tracks.push(ScannedTrack {
-            id: id.clone(),
-            path: id,
+            id: raw.clone(),
+            path: raw,
             title,
             artist,
             album,
             duration_ms,
             codec,
             art,
-            cover_data_url,
+            cover_data_url: track_cover,
         });
     }
+
+    if dirty {
+        if let Some(dir) = &cache_root {
+            let _ = save_cache_map(dir, &cache);
+        }
+    }
+
     ScanResult { tracks, skipped }
 }
 
-#[derive(Clone, Serialize, serde::Deserialize, Default)]
+pub fn cache_stats(app: &tauri::AppHandle) -> CacheStats {
+    let dir = cache_dir(app).unwrap_or_default();
+    let cache = load_cache_map(&dir);
+    let mut bytes = fs::metadata(dir.join("index.json"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if let Ok(entries) = fs::read_dir(dir.join("covers")) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                bytes += meta.len();
+            }
+        }
+    }
+    CacheStats {
+        entries: cache.len(),
+        bytes,
+        path: dir.to_string_lossy().to_string(),
+    }
+}
+
+pub fn clear_cache(app: &tauri::AppHandle) -> Result<(), String> {
+    let dir = cache_dir(app)?;
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("failed to clear cache: {e}"))?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedState {
     pub volume: Option<f32>,
@@ -151,6 +345,8 @@ pub struct PersistedState {
     pub shuffle: Option<bool>,
     pub repeat: Option<String>,
     pub autoplay: Option<bool>,
+    pub output_device: Option<String>,
+    pub shortcuts: Option<HashMap<String, String>>,
 }
 
 pub fn state_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {

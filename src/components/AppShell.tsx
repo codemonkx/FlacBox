@@ -37,6 +37,7 @@ import {
   libraryPruneCache,
   loadPersistedState,
   pickAudioFiles,
+  pickAudioFolder,
   savePersistedState,
   scanPaths,
   STATE_VERSION,
@@ -546,6 +547,69 @@ export function AppShell() {
     }
   }, [playTrack]);
 
+  const handleImportFolder = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const folder = await pickAudioFolder();
+      if (!folder) return;
+      
+      const walkdir = (await import("walkdir")).default;
+      const audioExtensions = new Set(["flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "alac", "aiff"]);
+      const paths: string[] = await walkdir.async(folder);
+      
+      const filteredPaths = paths.filter((entry) => {
+        const ext = entry.split(".").pop()?.toLowerCase();
+        return ext && audioExtensions.has(ext);
+      });
+
+      if (filteredPaths.length === 0) {
+        setError("No supported audio files found in the selected folder.");
+        return;
+      }
+      
+      const result = await scanPaths(filteredPaths);
+      if (result.tracks.length === 0) {
+        setError(
+          result.skipped.length
+            ? "Selected files could not be read."
+            : "No supported audio files could be read.",
+        );
+        return;
+      }
+      const messages: string[] = [];
+      if (result.skipped.length > 0) {
+        messages.push(`${result.skipped.length} file(s) were skipped (unsupported or unreadable).`);
+      }
+      if (result.duplicates.length > 0) {
+        messages.push(`${result.duplicates.length} duplicate file(s) detected and skipped.`);
+      }
+      if (messages.length > 0) {
+        setError(messages.join(" "));
+      }
+      setTracks((prev) => {
+        const byId = new Map(prev.map((t) => [t.id, t]));
+        for (const t of result.tracks) byId.set(t.id, t);
+        return [...byId.values()];
+      });
+      const importedPaths = new Set(result.tracks.map((t) => t.path));
+      setMissingPaths((prev) => prev.filter((path) => !importedPaths.has(path)));
+      setMissingTracks((prev) => prev.filter((t) => !t.path || !importedPaths.has(t.path)));
+      const stats = await libraryCacheStats();
+      if (stats) setCacheStats(stats);
+      setShowWelcome(false);
+      if (!currentRef.current) {
+        await playTrack(result.tracks[0]);
+      } else {
+        setQueue((q) => [...q, ...result.tracks.filter((s) => s.id !== currentRef.current?.id)]);
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [playTrack]);
+
   const handleTogglePlay = useCallback(async () => {
     if (!current) return;
     if (!current.path) {
@@ -792,6 +856,7 @@ export function AppShell() {
           activeView={view}
           onNavigate={setView}
           onImport={handleImport}
+          onImportFolder={handleImportFolder}
           importing={busy}
           query={search}
           onQueryChange={setSearch}

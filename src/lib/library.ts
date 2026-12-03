@@ -134,6 +134,16 @@ export async function pickAudioFiles(): Promise<string[]> {
   return Array.isArray(picked) ? picked : [picked];
 }
 
+export async function pickAudioFolder(): Promise<string | null> {
+  if (!isTauri) return null;
+  const picked = await open({
+    multiple: false,
+    directory: true,
+  });
+  if (!picked) return null;
+  return Array.isArray(picked) ? picked[0] : picked;
+}
+
 export async function scanPaths(paths: string[]): Promise<{ tracks: Track[]; skipped: string[]; duplicates: string[] }> {
   if (!isTauri || paths.length === 0) return { tracks: [], skipped: [], duplicates: [] };
   const scanned = await invoke<ScanResult>("library_scan", { paths });

@@ -2,6 +2,7 @@ import {
   AudioLines,
   Clock,
   Disc3,
+  FolderOpen,
   FolderPlus,
   Mic2,
   Music,
@@ -58,6 +59,7 @@ export function Sidebar({
   activeView,
   onNavigate,
   onImport,
+  onImportFolder,
   importing,
   query,
   onQueryChange,
@@ -65,6 +67,7 @@ export function Sidebar({
   activeView: ViewId;
   onNavigate: (view: ViewId) => void;
   onImport: () => void;
+  onImportFolder: () => void;
   importing: boolean;
   query: string;
   onQueryChange: (query: string) => void;
@@ -118,15 +121,26 @@ export function Sidebar({
         ))}
       </nav>
 
-      <button
-        type="button"
-        onClick={onImport}
-        disabled={importing}
-        className="flex h-9 items-center justify-center gap-2 rounded-lg border border-line bg-white/[0.04] text-body font-medium text-ink-soft transition-colors hover:bg-white/[0.07] disabled:opacity-60"
-      >
-        <FolderPlus size={13} strokeWidth={1.5} />
-        {importing ? "Importing…" : "Import Files"}
-      </button>
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={onImport}
+          disabled={importing}
+          className="flex h-9 items-center justify-center gap-2 rounded-lg border border-line bg-white/[0.04] text-body font-medium text-ink-soft transition-colors hover:bg-white/[0.07] disabled:opacity-60"
+        >
+          <FolderPlus size={13} strokeWidth={1.5} />
+          {importing ? "Importing…" : "Import Files"}
+        </button>
+        <button
+          type="button"
+          onClick={onImportFolder}
+          disabled={importing}
+          className="flex h-9 items-center justify-center gap-2 rounded-lg border border-line bg-white/[0.04] text-body font-medium text-ink-soft transition-colors hover:bg-white/[0.07] disabled:opacity-60"
+        >
+          <FolderOpen size={13} strokeWidth={1.5} />
+          Import Folder
+        </button>
+      </div>
     </aside>
   );
 }

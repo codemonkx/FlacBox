@@ -1,0 +1,216 @@
+import { useEffect, useState } from "react";
+import { Menu, X } from "lucide-react";
+import type { Track } from "../types";
+import { AlbumArt } from "./AlbumArt";
+import { Equalizer } from "./Equalizer";
+import { cx } from "../lib/cx";
+
+function QueueRow({
+  track,
+  index,
+  muted,
+  onRemove,
+}: {
+  track: Track;
+  index: number;
+  muted?: boolean;
+  onRemove?: () => void;
+}) {
+  return (
+    <div
+      className={cx(
+        "group flex items-center gap-2.5 rounded-lg px-2 transition-colors hover:bg-white/[0.07]",
+        muted ? "h-12" : "h-[50px]",
+      )}
+    >
+      <AlbumArt
+        variant={track.art}
+        className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-[13px] font-medium leading-4 text-ink-soft group-hover:font-semibold group-hover:text-ink">
+          {track.title}
+        </span>
+        <span className="truncate text-[12px] leading-[14px] text-ink-dim">
+          {track.artist}
+        </span>
+      </div>
+      <span className="shrink-0 text-meta text-ink-faint">
+        {track.duration}
+      </span>
+      {onRemove ? (
+        <button
+          type="button"
+          aria-label={`Remove ${track.title} from queue`}
+          onClick={onRemove}
+          className="grid h-5 w-5 shrink-0 place-items-center rounded text-ink-faint opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <X size={10} strokeWidth={1.5} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        aria-label={`Reorder ${track.title}`}
+        className="grid h-5 w-5 shrink-0 place-items-center rounded text-ink-faint transition-colors hover:text-ink-muted"
+      >
+        <Menu size={12} strokeWidth={1.5} />
+      </button>
+      <span className="sr-only">Queue position {index + 1}</span>
+    </div>
+  );
+}
+
+export function UpNextDrawer({
+  open,
+  onClose,
+  current,
+  queue,
+  onRemove,
+  onClear,
+  history,
+}: {
+  open: boolean;
+  onClose: () => void;
+  current: Track;
+  queue: Track[];
+  onRemove: (id: string) => void;
+  onClear: () => void;
+  history: Track[];
+}) {
+  const [autoplay, setAutoplay] = useState(true);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [open, onClose]);
+
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className={cx(
+          "absolute inset-x-0 bottom-0 top-16 z-30 transition-opacity duration-300",
+          open
+            ? "pointer-events-auto opacity-100"
+            : "pointer-events-none opacity-0",
+        )}
+      />
+
+      <aside
+        aria-label="Up next queue"
+        aria-hidden={!open}
+        className={cx(
+          "absolute bottom-0 right-0 top-16 z-40 flex w-80 flex-col gap-4 overflow-y-auto border-l border-line bg-[rgba(28,28,30,0.88)] px-4 py-5 shadow-drawer backdrop-blur-[32px] transition-transform duration-300 ease-out scrollbar-slim",
+          open ? "translate-x-0" : "translate-x-full",
+        )}
+      >
+        <div className="flex flex-col gap-3">
+          <div className="flex h-6 items-center justify-between">
+            <h2 className="text-section font-bold text-ink">Up Next</h2>
+            <button
+              type="button"
+              onClick={onClear}
+              className="text-body font-medium text-accent-bright transition-opacity hover:opacity-80"
+            >
+              Clear
+            </button>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoplay}
+            onClick={() => setAutoplay((value) => !value)}
+            className="flex h-[49px] w-full items-center gap-2.5 rounded-[10px] border border-line bg-white/[0.051] px-3 py-2 text-left transition-colors hover:bg-white/[0.07]"
+          >
+            <span
+              aria-hidden="true"
+              className="w-4 shrink-0 text-center text-[16px] font-semibold leading-[18px] text-accent-bright"
+            >
+              ∞
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-px">
+              <span className="text-[12px] font-semibold leading-4 text-ink">
+                Autoplay
+              </span>
+              <span className="truncate text-[11px] leading-[14px] tracking-[-0.01em] text-ink-faint">
+                Similar local tracks when queue ends
+              </span>
+            </span>
+            <span
+              className={cx(
+                "relative h-[18px] w-8 shrink-0 rounded-full transition-colors",
+                autoplay ? "bg-accent-bright" : "bg-track",
+              )}
+            >
+              <span
+                className={cx(
+                  "absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all",
+                  autoplay ? "left-4" : "left-0.5",
+                )}
+              />
+            </span>
+          </button>
+        </div>
+
+        <div className="flex h-[58px] items-center gap-2.5 rounded-card border border-line-strong bg-glass px-3 py-2.5">
+          <AlbumArt
+            variant={current.art}
+            className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
+          />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-body-strong text-ink">
+              {current.title}
+            </span>
+            <span className="truncate text-meta text-ink-dim">
+              {current.artist}
+            </span>
+          </div>
+          <Equalizer className="h-3 shrink-0" />
+          <span className="flex h-4 shrink-0 items-center rounded bg-white/[0.07] px-[5px] text-[10px] font-medium leading-3 text-codec">
+            {current.codec}
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-micro text-ink-faint">PLAYING NEXT</span>
+          {queue.length === 0 ? (
+            <p className="px-2 py-3 text-meta text-ink-faint">
+              Nothing queued. Pick a track to keep the music going.
+            </p>
+          ) : (
+            queue.map((track, index) => (
+              <QueueRow
+                key={`${track.id}-${index}`}
+                track={track}
+                index={index}
+                onRemove={() => onRemove(track.id)}
+              />
+            ))
+          )}
+        </div>
+
+        <div className="h-px w-full bg-line" />
+
+        <div className="flex flex-col gap-1 opacity-50">
+          <span className="text-micro text-ink-faint">HISTORY</span>
+          {history.map((track, index) => (
+            <QueueRow
+              key={`${track.id}-${index}`}
+              track={track}
+              index={index}
+              muted
+            />
+          ))}
+        </div>
+      </aside>
+    </>
+  );
+}

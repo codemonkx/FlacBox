@@ -24,7 +24,7 @@ function QueueRow({
       )}
     >
       <AlbumArt
-        variant={track.art}
+        variant={track.art} coverDataUrl={track.coverDataUrl}
         className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -71,7 +71,7 @@ export function UpNextDrawer({
 }: {
   open: boolean;
   onClose: () => void;
-  current: Track;
+  current: Track | null;
   queue: Track[];
   onRemove: (id: string) => void;
   onClear: () => void;
@@ -81,11 +81,9 @@ export function UpNextDrawer({
 
   useEffect(() => {
     if (!open) return;
-
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [open, onClose]);
@@ -97,9 +95,7 @@ export function UpNextDrawer({
         onClick={onClose}
         className={cx(
           "absolute inset-x-0 bottom-0 top-16 z-30 transition-opacity duration-300",
-          open
-            ? "pointer-events-auto opacity-100"
-            : "pointer-events-none opacity-0",
+          open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
         )}
       />
 
@@ -137,9 +133,7 @@ export function UpNextDrawer({
               ∞
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-px">
-              <span className="text-[12px] font-semibold leading-4 text-ink">
-                Autoplay
-              </span>
+              <span className="text-[12px] font-semibold leading-4 text-ink">Autoplay</span>
               <span className="truncate text-[11px] leading-[14px] tracking-[-0.01em] text-ink-faint">
                 Similar local tracks when queue ends
               </span>
@@ -160,30 +154,28 @@ export function UpNextDrawer({
           </button>
         </div>
 
-        <div className="flex h-[58px] items-center gap-2.5 rounded-card border border-line-strong bg-glass px-3 py-2.5">
-          <AlbumArt
-            variant={current.art}
-            className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
-          />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-body-strong text-ink">
-              {current.title}
-            </span>
-            <span className="truncate text-meta text-ink-dim">
-              {current.artist}
+        {current ? (
+          <div className="flex h-[58px] items-center gap-2.5 rounded-card border border-line-strong bg-glass px-3 py-2.5">
+            <AlbumArt
+              variant={current.art} coverDataUrl={current.coverDataUrl}
+              className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
+            />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-body-strong text-ink">{current.title}</span>
+              <span className="truncate text-meta text-ink-dim">{current.artist}</span>
+            </div>
+            <Equalizer className="h-3 shrink-0" />
+            <span className="flex h-4 shrink-0 items-center rounded bg-white/[0.07] px-[5px] text-[10px] font-medium leading-3 text-codec">
+              {current.codec.split(" ").slice(0, 2).join(" ")}
             </span>
           </div>
-          <Equalizer className="h-3 shrink-0" />
-          <span className="flex h-4 shrink-0 items-center rounded bg-white/[0.07] px-[5px] text-[10px] font-medium leading-3 text-codec">
-            {current.codec}
-          </span>
-        </div>
+        ) : null}
 
         <div className="flex flex-col gap-1">
           <span className="text-micro text-ink-faint">PLAYING NEXT</span>
           {queue.length === 0 ? (
             <p className="px-2 py-3 text-meta text-ink-faint">
-              Nothing queued. Pick a track to keep the music going.
+              Nothing queued. Import tracks or pick a track to keep the music going.
             </p>
           ) : (
             queue.map((track, index) => (
@@ -201,14 +193,18 @@ export function UpNextDrawer({
 
         <div className="flex flex-col gap-1 opacity-50">
           <span className="text-micro text-ink-faint">HISTORY</span>
-          {history.map((track, index) => (
-            <QueueRow
-              key={`${track.id}-${index}`}
-              track={track}
-              index={index}
-              muted
-            />
-          ))}
+          {history.length === 0 ? (
+            <p className="px-2 py-2 text-meta text-ink-faint">No playback history yet.</p>
+          ) : (
+            history.map((track, index) => (
+              <QueueRow
+                key={`${track.id}-${index}`}
+                track={track}
+                index={index}
+                muted
+              />
+            ))
+          )}
         </div>
       </aside>
     </>

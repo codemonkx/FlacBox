@@ -1,8 +1,8 @@
-import { useState } from "react";
 import {
   AudioLines,
   Clock,
   Disc3,
+  FolderPlus,
   Mic2,
   Music,
   Music2,
@@ -61,11 +61,18 @@ function NavItem({
 export function Sidebar({
   activeView,
   onNavigate,
+  onImport,
+  importing,
+  query,
+  onQueryChange,
 }: {
   activeView: ViewId;
   onNavigate: (view: ViewId) => void;
+  onImport: () => void;
+  importing: boolean;
+  query: string;
+  onQueryChange: (query: string) => void;
 }) {
-  const [query, setQuery] = useState("");
 
   return (
     <aside className="flex w-60 shrink-0 flex-col gap-5 border-r border-line bg-sidebar px-4 pb-5 pt-4">
@@ -86,7 +93,7 @@ export function Sidebar({
         <Search size={13} strokeWidth={1.5} className="shrink-0 text-ink-faint" />
         <input
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => onQueryChange(event.target.value)}
           placeholder="Search local library"
           aria-label="Search local library"
           className="min-w-0 flex-1 bg-transparent text-body text-ink placeholder:text-ink-faint focus:outline-none"
@@ -118,6 +125,16 @@ export function Sidebar({
           />
         ))}
       </nav>
+
+      <button
+        type="button"
+        onClick={onImport}
+        disabled={importing}
+        className="flex h-9 items-center justify-center gap-2 rounded-lg border border-line bg-white/[0.04] text-body font-medium text-ink-soft transition-colors hover:bg-white/[0.07] disabled:opacity-60"
+      >
+        <FolderPlus size={13} strokeWidth={1.5} />
+        {importing ? "Importing…" : "Import Files"}
+      </button>
     </aside>
   );
 }

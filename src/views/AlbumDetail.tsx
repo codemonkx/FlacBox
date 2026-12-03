@@ -1,27 +1,51 @@
-import {
-  ChevronLeft,
-  Heart,
-  MoreHorizontal,
-  Play,
-  Shuffle,
-} from "lucide-react";
+import { ChevronLeft, Heart, MoreHorizontal, Play, Shuffle } from "lucide-react";
 import type { Track } from "../types";
-import { currentsTracks } from "../data/library";
 import { AlbumArt } from "../components/AlbumArt";
 import { Equalizer } from "../components/Equalizer";
 import { cx } from "../lib/cx";
 
 export function AlbumDetail({
+  tracks,
   currentTrackId,
   playing,
+  selectedAlbumId,
   onBack,
   onPlayTrack,
+  onImport,
 }: {
-  currentTrackId: string;
+  tracks: Track[];
+  currentTrackId: string | null;
   playing: boolean;
+  selectedAlbumId: string | null;
   onBack: () => void;
   onPlayTrack: (track: Track) => void;
+  onImport: () => void;
 }) {
+  const current = tracks.find((t) => t.id === currentTrackId) ?? tracks[0];
+  const selected = selectedAlbumId ? tracks.find((t) => `${t.album}__${t.artist}` === selectedAlbumId) : undefined;
+  const anchor = selected ?? current;
+  const albumTracks = anchor
+    ? tracks.filter((t) => t.album === anchor.album && t.artist === anchor.artist)
+    : tracks;
+
+  if (!anchor) {
+    return (
+      <div className="flex flex-col gap-4 px-8 pb-6 pt-5">
+        <button type="button" onClick={onBack} className="flex h-[30px] w-fit items-center gap-2 rounded-full border border-white/[0.118] bg-white/[0.071] px-3.5 text-body font-medium text-ink-soft">
+          <ChevronLeft size={10} strokeWidth={1.5} /> Back
+        </button>
+        <div className="rounded-card border border-line bg-glass-soft p-8 text-center">
+          <p className="text-section text-ink-soft">No album selected</p>
+          <p className="mt-2 text-body text-ink-dim">Import local audio files to populate your library.</p>
+          <button type="button" onClick={onImport} className="mt-4 h-9 rounded-full bg-accent-bright px-5 text-body-strong text-ink">Import Audio Files</button>
+        </div>
+      </div>
+    );
+  }
+
+  const totalMs = albumTracks.reduce((n, t) => n + (t.durationMs ?? 0), 0);
+  const mins = Math.round(totalMs / 60000);
+
   return (
     <div className="flex flex-col gap-4 px-8 pb-6 pt-5">
       <div>
@@ -38,27 +62,24 @@ export function AlbumDetail({
       <section className="relative flex items-center gap-7 pb-2 pt-1">
         <div
           className="pointer-events-none absolute left-6 top-2 h-[260px] w-[260px] rounded-full opacity-40 blur-3xl"
-          style={{
-            background:
-              "radial-gradient(circle, rgba(191,90,242,0.55), rgba(94,92,230,0.35) 45%, transparent 72%)",
-          }}
+          style={{ background: "radial-gradient(circle, rgba(191,90,242,0.55), rgba(94,92,230,0.35) 45%, transparent 72%)" }}
           aria-hidden="true"
         />
         <AlbumArt
-          variant="currents"
+          variant={anchor.art} coverDataUrl={anchor.coverDataUrl}
           className="relative h-[220px] w-[220px] shrink-0 rounded-shell border border-line-strong shadow-hero"
         />
 
         <div className="relative flex min-w-0 flex-col gap-2 pb-2">
-          <h1 className="text-hero text-ink">Currents</h1>
-          <p className="text-hero-sub text-accent-bright">Tame Impala</p>
+          <h1 className="text-hero text-ink">{anchor.album}</h1>
+          <p className="text-hero-sub text-accent-bright">{anchor.artist}</p>
           <p className="text-body leading-[18px] text-ink-dim">
-            Alternative · 2015 · 13 Songs, 51 min · FLAC 24-bit / 96 kHz
+            {albumTracks.length} Songs, {mins} min · {anchor.codec}
           </p>
           <div className="mt-3 flex items-center gap-3">
             <button
               type="button"
-              onClick={() => onPlayTrack(currentsTracks[0])}
+              onClick={() => onPlayTrack(albumTracks[0])}
               className="flex h-9 items-center gap-2 rounded-full bg-accent-bright px-5 text-body-strong text-ink transition-colors hover:brightness-110"
             >
               <Play size={8} fill="currentColor" strokeWidth={0} />
@@ -66,6 +87,7 @@ export function AlbumDetail({
             </button>
             <button
               type="button"
+              onClick={() => albumTracks[0] && onPlayTrack(albumTracks[Math.floor(Math.random() * albumTracks.length)])}
               className="flex h-9 items-center gap-2 rounded-full border border-line-bright bg-glass-strong px-5 text-body font-medium text-ink-soft backdrop-blur-[16px] transition-colors hover:bg-white/[0.1]"
             >
               <Shuffle size={11} strokeWidth={1.5} />
@@ -83,10 +105,9 @@ export function AlbumDetail({
       </section>
 
       <section className="flex flex-col gap-1" aria-label="Tracklist">
-        {currentsTracks.map((track, index) => {
+        {albumTracks.map((track, index) => {
           const active = track.id === currentTrackId;
           const striped = index > 0 && index % 2 === 0;
-
           return (
             <button
               key={track.id}
@@ -94,81 +115,27 @@ export function AlbumDetail({
               onClick={() => onPlayTrack(track)}
               className={cx(
                 "flex h-11 items-center gap-3 rounded-lg border px-3 text-left transition-colors",
-                active
-                  ? "border-line bg-glass backdrop-blur-[16px]"
-                  : striped
-                    ? "border-transparent bg-white/[0.02] hover:bg-white/[0.035]"
-                    : "border-transparent hover:bg-white/[0.02]",
+                active ? "border-line bg-glass backdrop-blur-[16px]" : striped ? "border-transparent bg-white/[0.02] hover:bg-white/[0.035]" : "border-transparent hover:bg-white/[0.02]",
               )}
             >
               <span className="grid w-7 shrink-0 place-items-center">
-                {active ? (
-                  <Equalizer animated={playing} />
-                ) : (
-                  <span className="w-7 text-left text-body text-ink-faint">
-                    {index + 1}
-                  </span>
-                )}
+                {active ? <Equalizer animated={playing} /> : <span className="w-7 text-left text-body text-ink-faint">{index + 1}</span>}
               </span>
-
-              <span
-                className={cx(
-                  "min-w-0 flex-1 truncate",
-                  active
-                    ? "text-row-strong text-accent-bright"
-                    : "text-row text-ink-soft",
-                )}
-              >
+              <span className={cx("min-w-0 flex-1 truncate", active ? "text-row-strong text-accent-bright" : "text-row text-ink-soft")}>
                 {track.title}
               </span>
-
-              <span
-                className={cx(
-                  "w-[72px] shrink-0 text-right text-meta",
-                  active ? "text-ink-ghost" : "text-ink-faint",
-                )}
-              >
-                {track.plays} plays
-              </span>
-
               <span className="grid w-6 shrink-0 place-items-center">
-                {track.favorite ? (
-                  <Heart
-                    size={11}
-                    strokeWidth={1.5}
-                    fill="currentColor"
-                    className="text-accent-bright"
-                  />
-                ) : null}
+                {track.favorite ? <Heart size={11} strokeWidth={1.5} fill="currentColor" className="text-accent-bright" /> : null}
               </span>
-
-              <span
-                className={cx(
-                  "flex h-[18px] w-20 shrink-0 items-center justify-center rounded bg-glass-strong px-1.5 text-tiny",
-                  active ? "text-codec" : "text-ink-dim",
-                )}
-              >
-                {track.codec}
+              <span className={cx("flex h-[18px] w-20 shrink-0 items-center justify-center rounded bg-glass-strong px-1.5 text-tiny", active ? "text-codec" : "text-ink-dim")}>
+                {track.codec.split(" ").slice(0, 2).join(" ")}
               </span>
-
-              <span
-                className={cx(
-                  "w-12 shrink-0 text-right",
-                  active
-                    ? "text-body font-medium text-ink-muted"
-                    : "text-body text-ink-faint",
-                )}
-              >
+              <span className={cx("w-12 shrink-0 text-right", active ? "text-body font-medium text-ink-muted" : "text-body text-ink-faint")}>
                 {track.duration}
               </span>
-
               {active ? (
                 <span className="grid h-6 w-7 shrink-0 place-items-center rounded-full bg-glass-strong">
-                  <MoreHorizontal
-                    size={12}
-                    strokeWidth={1.5}
-                    className="text-ink-soft"
-                  />
+                  <MoreHorizontal size={12} strokeWidth={1.5} className="text-ink-soft" />
                 </span>
               ) : (
                 <span className="h-6 w-7 shrink-0" />
@@ -177,10 +144,6 @@ export function AlbumDetail({
           );
         })}
       </section>
-
-      <p className="pt-6 text-meta text-ink-faint">
-        July 17, 2015 · 13 Songs, 51 Minutes · Lossless 24-bit / 96 kHz
-      </p>
     </div>
   );
 }

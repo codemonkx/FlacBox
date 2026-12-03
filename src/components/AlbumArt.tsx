@@ -104,9 +104,11 @@ const art: Record<ArtVariant, ReactNode> = {
 
 export function AlbumArt({
   variant,
+  coverDataUrl,
   className,
 }: {
   variant: ArtVariant;
+  coverDataUrl?: string;
   className?: string;
 }) {
   return (
@@ -114,7 +116,7 @@ export function AlbumArt({
       className={cx("relative overflow-hidden bg-canvas", className)}
       aria-hidden="true"
     >
-      {art[variant]}
+      {coverDataUrl ? <img src={coverDataUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" /> : art[variant]}
     </div>
   );
 }

@@ -7,3 +7,6 @@ src-tauri/gen/schemas/
 
 # Local MCP/tooling config
 opencode.json
+
+# Generated graph artifacts
+graphify-out/

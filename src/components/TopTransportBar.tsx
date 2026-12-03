@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   ListMusic,
   MessageSquare,
@@ -14,6 +13,9 @@ import { AlbumArt } from "./AlbumArt";
 import { Equalizer } from "./Equalizer";
 import { WindowControls } from "./WindowControls";
 import { cx } from "../lib/cx";
+import { formatDuration } from "../lib/library";
+
+type RepeatMode = "off" | "all" | "one";
 
 function IconButton({
   label,
@@ -49,21 +51,39 @@ export function TopTransportBar({
   current,
   playing,
   onTogglePlay,
+  onPrev,
+  onNext,
+  positionMs,
+  durationMs,
+  onSeek,
   volume,
   onVolumeChange,
   queueOpen,
   onToggleQueue,
+  shuffle,
+  onToggleShuffle,
+  repeat,
+  onCycleRepeat,
 }: {
-  current: Track;
+  current: Track | null;
   playing: boolean;
   onTogglePlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  positionMs: number;
+  durationMs: number;
+  onSeek: (ms: number) => void;
   volume: number;
   onVolumeChange: (volume: number) => void;
   queueOpen: boolean;
   onToggleQueue: () => void;
+  shuffle: boolean;
+  onToggleShuffle: () => void;
+  repeat: RepeatMode;
+  onCycleRepeat: () => void;
 }) {
-  const [shuffle, setShuffle] = useState(true);
-  const [repeat, setRepeat] = useState(true);
+  const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
+  const remaining = Math.max(0, durationMs - positionMs);
 
   return (
     <header
@@ -74,7 +94,7 @@ export function TopTransportBar({
         <IconButton
           label="Shuffle"
           active={shuffle}
-          onClick={() => setShuffle((value) => !value)}
+          onClick={onToggleShuffle}
         >
           <Shuffle
             size={12}
@@ -82,7 +102,7 @@ export function TopTransportBar({
             className={shuffle ? "text-accent-bright" : "text-ink-dim"}
           />
         </IconButton>
-        <IconButton label="Previous" size="md">
+        <IconButton label="Previous" size="md" onClick={onPrev}>
           <Play
             size={12}
             fill="currentColor"
@@ -103,7 +123,7 @@ export function TopTransportBar({
             <Play size={13} fill="currentColor" strokeWidth={0} className="text-white" />
           )}
         </button>
-        <IconButton label="Next" size="md">
+        <IconButton label="Next" size="md" onClick={onNext}>
           <Play
             size={12}
             fill="currentColor"
@@ -112,40 +132,60 @@ export function TopTransportBar({
           />
         </IconButton>
         <IconButton
-          label="Repeat"
-          active={repeat}
-          onClick={() => setRepeat((value) => !value)}
+          label={repeat === "one" ? "Repeat one" : repeat === "all" ? "Repeat all" : "Repeat off"}
+          active={repeat !== "off"}
+          onClick={onCycleRepeat}
         >
-          <Repeat2
-            size={12}
-            strokeWidth={1.5}
-            className={repeat ? "text-accent-bright" : "text-ink-dim"}
-          />
+          <span className="relative grid place-items-center">
+            <Repeat2
+              size={12}
+              strokeWidth={1.5}
+              className={repeat !== "off" ? "text-accent-bright" : "text-ink-dim"}
+            />
+            {repeat === "one" ? (
+              <span className="absolute -right-1 -top-1 text-[8px] font-bold leading-none text-accent-bright">1</span>
+            ) : null}
+          </span>
         </IconButton>
       </div>
 
       <div className="flex h-12 min-w-0 w-[480px] shrink items-center gap-3 rounded-lg border border-line-strong bg-white/[0.059] py-1 pl-2 pr-3 backdrop-blur-[20px]">
-        <AlbumArt variant={current.art} className="h-9 w-9 shrink-0 rounded" />
+        {current ? (
+          <AlbumArt variant={current.art} coverDataUrl={current.coverDataUrl} className="h-9 w-9 shrink-0 rounded" />
+        ) : (
+          <div className="h-9 w-9 shrink-0 rounded bg-white/[0.06]" />
+        )}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex h-4 min-w-0 items-center gap-2">
             <span className="truncate text-body-strong text-ink">
-              {current.title}
+              {current?.title ?? "No track selected"}
             </span>
-            <Equalizer className="shrink-0" animated={playing} />
+            {current ? <Equalizer className="shrink-0" animated={playing} /> : null}
             <span className="hidden min-w-0 truncate text-meta text-ink-dim xl:inline">
-              {current.artist} — {current.album}
+              {current ? `${current.artist} — ${current.album}` : "Import local files to start listening"}
             </span>
-            <span className="ml-auto hidden h-3.5 shrink-0 items-center rounded bg-badge px-1 text-[12px] font-medium leading-[14px] text-codec xl:flex">
-              {current.codec}
-            </span>
+            {current ? (
+              <span className="ml-auto hidden h-3.5 shrink-0 items-center rounded bg-badge px-1 text-[12px] font-medium leading-[14px] text-codec xl:flex">
+                {current.codec}
+              </span>
+            ) : null}
           </div>
           <div className="flex h-3.5 items-center gap-2">
-            <span className="text-time text-ink-faint">1:42</span>
-            <div className="relative h-1 flex-1 rounded-full bg-track">
-              <div className="absolute inset-y-0 left-0 w-[42%] rounded-full bg-accent-progress" />
-              <div className="absolute left-[42%] top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" />
-            </div>
-            <span className="text-time text-ink-faint">-2:21</span>
+            <span className="w-8 text-time text-ink-faint">{formatDuration(positionMs)}</span>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(durationMs, 0)}
+              value={Math.min(positionMs, durationMs || 0)}
+              aria-label="Seek"
+              disabled={!current || durationMs <= 0}
+              onChange={(event) => onSeek(Number(event.target.value))}
+              className="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-track accent-accent-progress disabled:cursor-default disabled:opacity-50"
+              style={{
+                background: `linear-gradient(to right, #fa2d48 0 ${progress * 100}%, #3a3a3e ${progress * 100}% 100%)`,
+              }}
+            />
+            <span className="w-10 text-right text-time text-ink-faint">-{formatDuration(remaining)}</span>
           </div>
         </div>
       </div>
@@ -157,11 +197,11 @@ export function TopTransportBar({
             type="range"
             min={0}
             max={100}
-            value={volume}
+            value={Math.round(volume * 100)}
             aria-label="Volume"
-            onChange={(event) => onVolumeChange(Number(event.target.value))}
+            onChange={(event) => onVolumeChange(Number(event.target.value) / 100)}
             className="volume-range"
-            style={{ "--volume": `${volume}%` } as CSSProperties}
+            style={{ "--volume": `${Math.round(volume * 100)}%` } as CSSProperties}
           />
         </div>
 

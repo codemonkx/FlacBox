@@ -21,12 +21,15 @@ export type ArtVariant =
 
 export interface Track {
   id: string;
+  path?: string;
   title: string;
   artist: string;
   album: string;
   duration: string;
+  durationMs?: number;
   codec: string;
   art: ArtVariant;
+  coverDataUrl?: string;
   plays?: number;
   favorite?: boolean;
 }
@@ -37,4 +40,16 @@ export interface Album {
   artist: string;
   codec: string;
   art: ArtVariant;
+  coverDataUrl?: string;
+}
+
+export interface AudioSnapshot {
+  path: string | null;
+  playing: boolean;
+  positionMs: number;
+  durationMs: number | null;
+  volume: number;
+  error: string | null;
+  ended: boolean;
+  generation: number;
 }

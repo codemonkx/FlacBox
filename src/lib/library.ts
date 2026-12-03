@@ -1,0 +1,120 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import type { Album, ArtVariant, Track } from "../types";
+import { isTauri } from "./window";
+
+export interface ScannedTrack {
+  id: string;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  codec: string;
+  art: string;
+  coverDataUrl?: string | null;
+}
+
+export interface ScanResult {
+  tracks: ScannedTrack[];
+  skipped: string[];
+}
+
+export interface PersistedState {
+  volume?: number | null;
+  lastPath?: string | null;
+  queuePaths?: string[] | null;
+  tracks?: ScannedTrack[] | null;
+  shuffle?: boolean | null;
+  repeat?: "off" | "all" | "one" | null;
+}
+
+const ARTS: ArtVariant[] = [
+  "sunset",
+  "blonde",
+  "currents",
+  "after-hours",
+  "orange",
+  "spaces",
+  "violet",
+  "gold",
+  "mint",
+  "ember",
+  "ocean",
+];
+
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const s = total % 60;
+  const m = Math.floor(total / 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function asArt(art: string): ArtVariant {
+  return (ARTS.includes(art as ArtVariant) ? art : "sunset") as ArtVariant;
+}
+
+export function toTrack(t: ScannedTrack): Track {
+  return {
+    id: t.id,
+    path: t.path,
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    duration: formatDuration(t.durationMs),
+    durationMs: t.durationMs,
+    codec: t.codec,
+    art: asArt(t.art),
+    coverDataUrl: t.coverDataUrl ?? undefined,
+  };
+}
+
+export function buildAlbums(tracks: Track[]): Album[] {
+  const map = new Map<string, Album>();
+  for (const t of tracks) {
+    const key = `${t.album}__${t.artist}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        id: key,
+        title: t.album,
+        artist: t.artist,
+        codec: t.codec,
+        art: t.art,
+        coverDataUrl: t.coverDataUrl,
+      });
+    }
+  }
+  return [...map.values()];
+}
+
+export async function pickAudioFiles(): Promise<string[]> {
+  if (!isTauri) return [];
+  const picked = await open({
+    multiple: true,
+    directory: false,
+    filters: [
+      {
+        name: "Audio",
+        extensions: ["flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "alac", "aiff"],
+      },
+    ],
+  });
+  if (!picked) return [];
+  return Array.isArray(picked) ? picked : [picked];
+}
+
+export async function scanPaths(paths: string[]): Promise<{ tracks: Track[]; skipped: string[] }> {
+  if (!isTauri || paths.length === 0) return { tracks: [], skipped: [] };
+  const scanned = await invoke<ScanResult>("library_scan", { paths });
+  return { tracks: scanned.tracks.map(toTrack), skipped: scanned.skipped };
+}
+
+export async function loadPersistedState(): Promise<PersistedState> {
+  if (!isTauri) return {};
+  return invoke<PersistedState>("library_load_state");
+}
+
+export async function savePersistedState(state: PersistedState): Promise<void> {
+  if (!isTauri) return;
+  await invoke("library_save_state", { state });
+}

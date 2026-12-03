@@ -37,6 +37,13 @@ export interface Album {
   coverDataUrl?: string;
 }
 
+export interface ReplayGain {
+  trackGain: number | null;
+  trackPeak: number | null;
+  albumGain: number | null;
+  albumPeak: number | null;
+}
+
 export interface AudioSnapshot {
   path: string | null;
   playing: boolean;
@@ -47,4 +54,5 @@ export interface AudioSnapshot {
   ended: boolean;
   generation: number;
   device: string | null;
+  replayGain: ReplayGain | null;
 }

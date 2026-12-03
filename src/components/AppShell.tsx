@@ -19,6 +19,7 @@ import {
   audioPause,
   audioSeek,
   audioSetDevice,
+  audioSetReplayGainMode,
   audioSetVolume,
   audioSnapshot,
   audioToggle,
@@ -67,6 +68,7 @@ export function AppShell() {
   const [missingTracks, setMissingTracks] = useState<Track[]>([]);
   const [shortcuts, setShortcuts] = useState<Shortcuts>(DEFAULT_SHORTCUTS);
   const [outputDevice, setOutputDevice] = useState<string | null>(null);
+  const [useAlbumGain, setUseAlbumGain] = useState(false);
   const [devices, setDevices] = useState<string[]>([]);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [search, setSearch] = useState("");
@@ -115,6 +117,7 @@ export function AppShell() {
       repeat?: RepeatMode;
       autoplay?: boolean;
       outputDevice?: string | null;
+      useAlbumGain?: boolean;
       shortcuts?: Shortcuts;
     }) => {
       try {
@@ -127,6 +130,7 @@ export function AppShell() {
           repeat: next.repeat,
           autoplay: next.autoplay,
           outputDevice: next.outputDevice,
+          useAlbumGain: next.useAlbumGain,
           shortcuts: next.shortcuts,
           tracks: next.tracks?.map((t) => ({
             id: t.id,
@@ -417,6 +421,7 @@ export function AppShell() {
         repeat,
         autoplay,
         outputDevice,
+        useAlbumGain,
         shortcuts,
       });
       void libraryPruneCache(allTracks.map((t) => t.path ?? t.id));
@@ -432,6 +437,7 @@ export function AppShell() {
     repeat,
     autoplay,
     outputDevice,
+    useAlbumGain,
     shortcuts,
     persist,
   ]);
@@ -577,6 +583,17 @@ export function AppShell() {
     },
     [applySnapshot],
   );
+
+  const handleToggleReplayGainMode = useCallback(async () => {
+    const next = !useAlbumGain;
+    setUseAlbumGain(next);
+    try {
+      const snap = await audioSetReplayGainMode(next);
+      applySnapshot(snap);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [applySnapshot, useAlbumGain]);
 
   const handleRefreshDevices = useCallback(async () => {
     setDevices(await audioListDevices());
@@ -826,6 +843,8 @@ export function AppShell() {
                 shortcuts={shortcuts}
                 onChangeShortcut={handleChangeShortcut}
                 onResetShortcuts={handleResetShortcuts}
+                useAlbumGain={useAlbumGain}
+                onToggleReplayGainMode={handleToggleReplayGainMode}
               />
             ) : null}
           </div>

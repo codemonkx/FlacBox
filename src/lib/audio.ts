@@ -12,6 +12,7 @@ const empty: AudioSnapshot = {
   ended: false,
   generation: 0,
   device: null,
+  replayGain: null,
 };
 
 export async function audioSnapshot(): Promise<AudioSnapshot> {
@@ -60,4 +61,9 @@ export async function audioListDevices(): Promise<string[]> {
 export async function audioSetDevice(device: string | null): Promise<AudioSnapshot | null> {
   if (!isTauri) return null;
   return invoke<AudioSnapshot>("audio_set_device", { device });
+}
+
+export async function audioSetReplayGainMode(useAlbum: boolean): Promise<AudioSnapshot | null> {
+  if (!isTauri) return null;
+  return invoke<AudioSnapshot>("audio_set_replay_gain_mode", { useAlbum });
 }

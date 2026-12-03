@@ -113,6 +113,8 @@ export function SettingsView({
   shortcuts,
   onChangeShortcut,
   onResetShortcuts,
+  useAlbumGain,
+  onToggleReplayGainMode,
 }: {
   trackCount: number;
   queueCount: number;
@@ -132,6 +134,8 @@ export function SettingsView({
   shortcuts: Shortcuts;
   onChangeShortcut: (action: ShortcutAction, key: string) => void;
   onResetShortcuts: () => void;
+  useAlbumGain: boolean;
+  onToggleReplayGainMode: (checked: boolean) => void;
 }) {
   const deviceOptions =
     outputDevice && !devices.includes(outputDevice)
@@ -188,6 +192,19 @@ export function SettingsView({
               No selectable output devices reported by the system.
             </span>
           ) : null}
+
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useAlbumGain}
+                onChange={(e) => onToggleReplayGainMode(e.target.checked)}
+                className="h-4 w-4 rounded border-line bg-white/[0.04] text-accent-bright focus:ring-accent/50"
+              />
+              <span className="text-body text-ink-dim">Use album gain (ReplayGain)</span>
+            </label>
+            <span className="text-micro text-ink-faint">When off, uses track gain</span>
+          </div>
 
           <div className="mt-1 h-px w-full bg-line" />
 

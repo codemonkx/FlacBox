@@ -32,6 +32,7 @@ export interface PersistedState {
   repeat?: "off" | "all" | "one" | null;
   autoplay?: boolean | null;
   outputDevice?: string | null;
+  useAlbumGain?: boolean | null;
   shortcuts?: Partial<Shortcuts> | null;
 }
 

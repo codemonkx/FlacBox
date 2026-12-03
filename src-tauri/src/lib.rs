@@ -61,6 +61,14 @@ fn audio_set_device(
 }
 
 #[tauri::command]
+fn audio_set_replay_gain_mode(
+    use_album: bool,
+    state: State<'_, AppState>,
+) -> AudioSnapshot {
+    state.audio.set_replay_gain_mode(use_album)
+}
+
+#[tauri::command]
 fn library_scan(app: tauri::AppHandle, paths: Vec<String>) -> ScanResult {
     scan_paths(&app, paths)
 }
@@ -106,6 +114,7 @@ pub fn run() {
             audio_set_volume,
             audio_list_devices,
             audio_set_device,
+            audio_set_replay_gain_mode,
             library_scan,
             library_cache_stats,
             library_clear_cache,

@@ -10,6 +10,9 @@ use rodio::{
     cpal::traits::{DeviceTrait, HostTrait},
     Decoder, OutputStream, OutputStreamHandle, Sink, Source,
 };
+use lofty::probe::Probe;
+use lofty::file::TaggedFileExt;
+use lofty::tag::ItemKey;
 use serde::Serialize;
 
 #[derive(Clone, Serialize)]
@@ -24,6 +27,7 @@ pub struct AudioSnapshot {
     pub ended: bool,
     pub generation: u64,
     pub device: Option<String>,
+    pub replay_gain: Option<ReplayGain>,
 }
 
 struct Inner {
@@ -40,6 +44,68 @@ struct Inner {
     generation: u64,
     ended: bool,
     device_name: Option<String>,
+    replay_gain: Option<ReplayGain>,
+    use_album_gain: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayGain {
+    pub track_gain: Option<f32>,
+    pub track_peak: Option<f32>,
+    pub album_gain: Option<f32>,
+    pub album_peak: Option<f32>,
+}
+
+impl ReplayGain {
+    pub fn from_file(path: &str) -> Option<Self> {
+        let tagged = Probe::open(path).ok()?.read().ok()?;
+        let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+        
+        let track_gain = tag
+            .get_items(&ItemKey::ReplayGainTrackGain)
+            .next()
+            .and_then(|item| item.value().text())
+            .and_then(|s| s.trim().parse::<f32>().ok());
+        let track_peak = tag
+            .get_items(&ItemKey::ReplayGainTrackPeak)
+            .next()
+            .and_then(|item| item.value().text())
+            .and_then(|s| s.trim().parse::<f32>().ok());
+        let album_gain = tag
+            .get_items(&ItemKey::ReplayGainAlbumGain)
+            .next()
+            .and_then(|item| item.value().text())
+            .and_then(|s| s.trim().parse::<f32>().ok());
+        let album_peak = tag
+            .get_items(&ItemKey::ReplayGainAlbumPeak)
+            .next()
+            .and_then(|item| item.value().text())
+            .and_then(|s| s.trim().parse::<f32>().ok());
+        
+        Some(Self {
+            track_gain,
+            track_peak,
+            album_gain,
+            album_peak,
+        })
+    }
+    
+    pub fn effective_gain(&self, use_album: bool) -> f32 {
+        if use_album {
+            self.album_gain.or(self.track_gain).unwrap_or(0.0)
+        } else {
+            self.track_gain.unwrap_or(0.0)
+        }
+    }
+    
+    pub fn effective_peak(&self, use_album: bool) -> f32 {
+        if use_album {
+            self.album_peak.or(self.track_peak).unwrap_or(1.0)
+        } else {
+            self.track_peak.unwrap_or(1.0)
+        }
+    }
 }
 
 // rodio::OutputStream is !Send on some platforms; access is serialized through Mutex.
@@ -67,6 +133,8 @@ impl AudioEngine {
                 generation: 0,
                 ended: false,
                 device_name: None,
+                replay_gain: None,
+                use_album_gain: false,
             })),
         }
     }
@@ -166,6 +234,7 @@ impl AudioEngine {
             ended: inner.ended,
             generation: inner.generation,
             device: inner.device_name.clone(),
+            replay_gain: inner.replay_gain,
         }
     }
 
@@ -199,6 +268,7 @@ impl AudioEngine {
             inner.last_tick = None;
             inner.error = None;
             inner.ended = false;
+            inner.replay_gain = ReplayGain::from_file(&path);
             Self::ensure_stream(&mut inner)?;
             (inner.generation, inner.volume)
         };
@@ -341,6 +411,17 @@ impl AudioEngine {
         inner.volume = volume;
         if let Some(sink) = &inner.sink {
             sink.set_volume(volume);
+        }
+        Self::snapshot_locked(&mut inner)
+    }
+
+    pub fn set_replay_gain_mode(&self, use_album: bool) -> AudioSnapshot {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.use_album_gain = use_album;
+        if let (Some(sink), Some(rg)) = (&inner.sink, &inner.replay_gain) {
+            let gain_db = rg.effective_gain(use_album);
+            let linear_gain = 10f32.powf(gain_db / 20.0);
+            sink.set_volume(inner.volume * linear_gain);
         }
         Self::snapshot_locked(&mut inner)
     }

@@ -26,6 +26,8 @@ import {
   audioSetVolume,
   audioSnapshot,
   audioToggle,
+  registerGlobalShortcuts,
+  unregisterGlobalShortcuts,
 } from "../lib/audio";
 import {
   buildAlbums,
@@ -486,6 +488,16 @@ export function AppShell() {
     persist,
   ]);
 
+  // Register global shortcuts
+  useEffect(() => {
+    if (!isTauri) return;
+    if (enableMediaKeys) {
+      registerGlobalShortcuts(shortcuts);
+    } else {
+      unregisterGlobalShortcuts();
+    }
+  }, [enableMediaKeys, shortcuts]);
+
   const handleImport = useCallback(async () => {
     setBusy(true);
     setError(null);
@@ -726,6 +738,52 @@ export function AppShell() {
   const handleResetShortcuts = useCallback(() => {
     setShortcuts(DEFAULT_SHORTCUTS);
   }, []);
+
+  // Global shortcut listener
+  useEffect(() => {
+    if (!isTauri || !enableMediaKeys) return;
+    
+    const handleGlobalShortcut = (shortcut: string) => {
+      const action = Object.entries(shortcuts).find(([, binding]) => binding === shortcut)?.[0];
+      if (!action) return;
+      
+      switch (action) {
+        case "togglePlay":
+          void handleTogglePlay();
+          break;
+        case "next":
+          void playNext();
+          break;
+        case "prev":
+          void playPrev();
+          break;
+        case "seekForward":
+          void handleSeek(Math.min(durationMs || current?.durationMs || 0, positionMs + 5000));
+          break;
+        case "seekBackward":
+          void handleSeek(Math.max(0, positionMs - 5000));
+          break;
+        case "volumeUp":
+          void handleVolume(Math.min(1, volume + 0.05));
+          break;
+        case "volumeDown":
+          void handleVolume(Math.max(0, volume - 0.05));
+          break;
+      }
+    };
+    
+    let unlistenRef: (() => void) | null = null;
+    
+    const setupListener = async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      unlistenRef = await listen("global-shortcut", (event) => {
+        handleGlobalShortcut(event.payload as string);
+      });
+    };
+    
+    setupListener();
+    return () => { if (unlistenRef) unlistenRef(); };
+  }, [enableMediaKeys, shortcuts, handleTogglePlay, playNext, playPrev, handleSeek, handleVolume, positionMs, durationMs, current?.durationMs, volume]);
 
   return (
     <div className="h-full w-full bg-transparent">

@@ -67,3 +67,15 @@ export async function audioSetReplayGainMode(useAlbum: boolean): Promise<AudioSn
   if (!isTauri) return null;
   return invoke<AudioSnapshot>("audio_set_replay_gain_mode", { useAlbum });
 }
+
+export async function registerGlobalShortcuts(
+  shortcuts: Record<string, string>,
+): Promise<void> {
+  if (!isTauri) return;
+  await invoke("register_global_shortcuts", { shortcuts });
+}
+
+export async function unregisterGlobalShortcuts(): Promise<void> {
+  if (!isTauri) return;
+  await invoke("unregister_global_shortcuts");
+}

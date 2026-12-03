@@ -9,6 +9,7 @@ use base64::Engine as _;
 use lofty::picture::MimeType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
+use lofty::tag::ItemKey;
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
@@ -27,6 +28,7 @@ pub struct ScannedTrack {
     pub codec: String,
     pub art: String,
     pub cover_data_url: Option<String>,
+    pub lrc: Option<String>,
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -68,6 +70,7 @@ struct CacheEntry {
     art: String,
     cover_file: Option<String>,
     cover_mime: Option<String>,
+    lrc: Option<String>,
 }
 
 fn art_from_seed(seed: &str) -> String {
@@ -125,6 +128,42 @@ fn extract_cover(tagged: &lofty::file::TaggedFile) -> Option<(Vec<u8>, String)> 
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
     let pic = tag.pictures().first()?;
     Some((pic.data().to_vec(), mime_label(pic.mime_type()?)))
+}
+
+fn extract_lrc(tagged: &lofty::file::TaggedFile) -> Option<String> {
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    // Check for SYLT (synced lyrics) or USLT (unsynced lyrics)
+    // For now, check for a custom LRC field
+    let lrc = tag.get(&ItemKey::Lyrics).and_then(|v| v.value().text().map(|s| s.to_string()));
+    if let Some(text) = lrc {
+        if text.contains("[") && text.contains("]") {
+            return Some(text);
+        }
+    }
+    None
+}
+
+fn sidecar_lrc(path: &Path) -> Option<String> {
+    let mut dir = path.parent()?;
+    let stem = path.file_stem()?.to_string_lossy().to_lowercase();
+    let names = [
+        format!("{stem}.lrc"),
+        "synced.lrc".to_string(),
+        "lyrics.lrc".to_string(),
+    ];
+    for _ in 0..3 {
+        for name in &names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                let Ok(content) = fs::read_to_string(&candidate) else {
+                    continue;
+                };
+                return Some(content);
+            }
+        }
+        dir = dir.parent()?;
+    }
+    None
 }
 
 fn sidecar_cover(path: &Path) -> Option<(Vec<u8>, String)> {
@@ -304,6 +343,7 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
                     codec: entry.codec.clone(),
                     art: entry.art.clone(),
                     cover_data_url,
+                    lrc: entry.lrc.clone(),
                 });
                 continue;
             }
@@ -367,6 +407,19 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
             }
         };
 
+        // Duplicate detection by content hash
+        if let Some(hash) = file_content_hash(&PathBuf::from(&raw)) {
+            if let Some(existing_path) = seen_hashes.get(&hash) {
+                duplicates.push(format!("{} (duplicate of {})", raw, existing_path));
+            } else {
+                seen_hashes.insert(hash, raw.clone());
+            }
+        }
+
+        // Try to load LRC from tags or sidecar file
+        let lrc = extract_lrc(&tagged).or_else(|| sidecar_lrc(&path));
+
+        // Cache entry
         if let Some((mtime_ms, size)) = stamp {
             index.entries.insert(
                 raw.clone(),
@@ -381,18 +434,10 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
                     art: art.clone(),
                     cover_file,
                     cover_mime,
+                    lrc: lrc.clone(),
                 },
             );
             dirty = true;
-        }
-
-        // Duplicate detection by content hash
-        if let Some(hash) = file_content_hash(&PathBuf::from(&raw)) {
-            if let Some(existing_path) = seen_hashes.get(&hash) {
-                duplicates.push(format!("{} (duplicate of {})", raw, existing_path));
-            } else {
-                seen_hashes.insert(hash, raw.clone());
-            }
         }
 
         tracks.push(ScannedTrack {
@@ -405,6 +450,7 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
             codec,
             art,
             cover_data_url: track_cover,
+            lrc,
         });
     }
 
@@ -575,6 +621,7 @@ mod tests {
                 art: "sunset".into(),
                 cover_file: Some("keep.cover".into()),
                 cover_mime: Some("image/jpeg".into()),
+                lrc: None,
             },
         );
         gc_covers(&dir, &index);

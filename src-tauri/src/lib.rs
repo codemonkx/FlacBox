@@ -8,8 +8,9 @@ use library::{
     cache_stats, clear_cache, load_state, prune_cache, save_state, scan_paths, CacheStats,
     PersistedState, ScanResult,
 };
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tray::setup_tray;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState, Shortcut};
 
 struct AppState {
     audio: AudioEngine,
@@ -101,6 +102,38 @@ fn library_save_state(app: tauri::AppHandle, state: PersistedState) -> Result<()
     save_state(&app, &state)
 }
 
+#[tauri::command]
+fn register_global_shortcuts(
+    shortcuts: std::collections::HashMap<String, String>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let manager = app.global_shortcut();
+    // First unregister all existing shortcuts
+    manager.unregister_all().map_err(|e| e.to_string())?;
+    
+    for (_action, binding) in shortcuts {
+        if binding.trim().is_empty() {
+            continue;
+        }
+        // Parse the shortcut string into a Shortcut
+        let shortcut = binding
+            .parse::<Shortcut>()
+            .map_err(|e| format!("Invalid shortcut '{}': {}", binding, e))?;
+        
+        // Register the shortcut
+        manager
+            .register(shortcut)
+            .map_err(|e| format!("Failed to register global shortcut '{}': {}", binding, e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn unregister_global_shortcuts(app: tauri::AppHandle) -> Result<(), String> {
+    let manager = app.global_shortcut();
+    manager.unregister_all().map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -129,10 +162,27 @@ pub fn run() {
             library_clear_cache,
             library_prune_cache,
             library_load_state,
-            library_save_state
+            library_save_state,
+            register_global_shortcuts,
+            unregister_global_shortcuts
         ])
         .setup(|app| {
             setup_tray(app.handle())?;
+            
+            // Register a catch-all handler for all global shortcuts
+            // We'll register a handler for each shortcut that gets registered via the command
+            // For now, set up a generic handler using the on_shortcuts method
+            let app_handle = app.handle().clone();
+            let _ = app.global_shortcut().on_shortcuts(
+                vec!["Space", "MediaPlayPause", "MediaNextTrack", "MediaPreviousTrack", 
+                     "MediaStop", "VolumeUp", "VolumeDown", "VolumeMute"],
+                move |app, shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let _ = app_handle.emit("global-shortcut", shortcut.to_string());
+                    }
+                },
+            );
+            
             Ok(())
         })
         .run(tauri::generate_context!())

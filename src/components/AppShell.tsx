@@ -558,7 +558,7 @@ export function AppShell() {
       const audioExtensions = new Set(["flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "alac", "aiff"]);
       const paths: string[] = await walkdir.async(folder);
       
-      const filteredPaths = paths.filter((entry) => {
+      const filteredPaths = (await paths).filter((entry) => {
         const ext = entry.split(".").pop()?.toLowerCase();
         return ext && audioExtensions.has(ext);
       });

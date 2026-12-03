@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { useEffect } from "react";
+import { X } from "lucide-react";
 import type { Track } from "../types";
 import { AlbumArt } from "./AlbumArt";
 import { Equalizer } from "./Equalizer";
@@ -48,13 +48,6 @@ function QueueRow({
           <X size={10} strokeWidth={1.5} />
         </button>
       ) : null}
-      <button
-        type="button"
-        aria-label={`Reorder ${track.title}`}
-        className="grid h-5 w-5 shrink-0 place-items-center rounded text-ink-faint transition-colors hover:text-ink-muted"
-      >
-        <Menu size={12} strokeWidth={1.5} />
-      </button>
       <span className="sr-only">Queue position {index + 1}</span>
     </div>
   );
@@ -68,6 +61,8 @@ export function UpNextDrawer({
   onRemove,
   onClear,
   history,
+  autoplay,
+  onToggleAutoplay,
 }: {
   open: boolean;
   onClose: () => void;
@@ -76,8 +71,9 @@ export function UpNextDrawer({
   onRemove: (id: string) => void;
   onClear: () => void;
   history: Track[];
+  autoplay: boolean;
+  onToggleAutoplay: () => void;
 }) {
-  const [autoplay, setAutoplay] = useState(true);
 
   useEffect(() => {
     if (!open) return;
@@ -123,7 +119,7 @@ export function UpNextDrawer({
             type="button"
             role="switch"
             aria-checked={autoplay}
-            onClick={() => setAutoplay((value) => !value)}
+            onClick={onToggleAutoplay}
             className="flex h-[49px] w-full items-center gap-2.5 rounded-[10px] border border-line bg-white/[0.051] px-3 py-2 text-left transition-colors hover:bg-white/[0.07]"
           >
             <span
@@ -135,7 +131,7 @@ export function UpNextDrawer({
             <span className="flex min-w-0 flex-1 flex-col gap-px">
               <span className="text-[12px] font-semibold leading-4 text-ink">Autoplay</span>
               <span className="truncate text-[11px] leading-[14px] tracking-[-0.01em] text-ink-faint">
-                Similar local tracks when queue ends
+                Continue with local library when queue ends
               </span>
             </span>
             <span

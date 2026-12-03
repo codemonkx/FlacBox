@@ -7,10 +7,11 @@ import { TopTransportBar } from "./TopTransportBar";
 import { UpNextDrawer } from "./UpNextDrawer";
 import { RecentlyAdded } from "../views/RecentlyAdded";
 import { AlbumDetail } from "../views/AlbumDetail";
-import { PlaceholderView } from "../views/PlaceholderView";
 import { SongsView } from "../views/SongsView";
 import { ArtistsView } from "../views/ArtistsView";
 import { NowPlayingView } from "../views/NowPlayingView";
+import { AlbumsView } from "../views/AlbumsView";
+import { SettingsView } from "../views/SettingsView";
 import { isTauri } from "../lib/window";
 import {
   audioOpen,
@@ -44,6 +45,7 @@ export function AppShell() {
   const [error, setError] = useState<string | null>(null);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>("off");
+  const [autoplay, setAutoplay] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const tracksRef = useRef<Track[]>([]);
@@ -79,6 +81,7 @@ export function AppShell() {
     tracks?: Track[];
     shuffle?: boolean;
     repeat?: RepeatMode;
+    autoplay?: boolean;
   }) => {
     try {
       await savePersistedState({
@@ -87,6 +90,7 @@ export function AppShell() {
         queuePaths: next.queuePaths,
         shuffle: next.shuffle,
         repeat: next.repeat,
+        autoplay: next.autoplay,
         tracks: next.tracks?.map((t) => ({
           id: t.id,
           path: t.path ?? t.id,
@@ -187,8 +191,11 @@ export function AppShell() {
     if (!next && repeat === "all") {
       next = shuffle ? pickFromList(list, cur, 1) : list[0];
     }
+    if (!next && fromEnded && autoplay) {
+      next = shuffle ? pickFromList(list, cur, 1) : list[0];
+    }
     if (next) await playTrack(next);
-  }, [pickFromList, playTrack, repeat, shuffle]);
+  }, [autoplay, pickFromList, playTrack, repeat, shuffle]);
 
   const playPrev = useCallback(async () => {
     if (positionMs > 3000) {
@@ -225,6 +232,7 @@ export function AppShell() {
         if (persisted.repeat === "off" || persisted.repeat === "all" || persisted.repeat === "one") {
           setRepeat(persisted.repeat);
         }
+        if (typeof persisted.autoplay === "boolean") setAutoplay(persisted.autoplay);
 
         const persistedTracks = (persisted.tracks ?? []).map((t) => ({
           id: t.id,
@@ -296,10 +304,11 @@ export function AppShell() {
         tracks,
         shuffle,
         repeat,
+        autoplay,
       });
     }, 500);
     return () => window.clearTimeout(t);
-  }, [volume, current?.path, queue, tracks, shuffle, repeat, persist]);
+  }, [volume, current?.path, queue, tracks, shuffle, repeat, autoplay, persist]);
 
 
   const handleImport = useCallback(async () => {
@@ -357,6 +366,22 @@ export function AppShell() {
       applySnapshot(snap);
     }
   }, [applySnapshot]);
+
+  const handleClearLibrary = useCallback(async () => {
+    await audioPause().catch(() => null);
+    setTracks([]);
+    setQueue([]);
+    setHistory([]);
+    setCurrentId(null);
+    setPlaying(false);
+    setPositionMs(0);
+    setDurationMs(0);
+    setSelectedAlbumId(null);
+    setError(null);
+    generationRef.current = 0;
+    handledEndRef.current = null;
+    await persist({ volume, lastPath: null, queuePaths: [], tracks: [], shuffle, repeat, autoplay });
+  }, [autoplay, persist, repeat, shuffle, volume]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -430,15 +455,23 @@ export function AppShell() {
             ) : null}
 
             {view === "albums" ? (
-              <AlbumDetail
-                tracks={tracks}
-                currentTrackId={current?.id ?? null}
-                playing={playing}
-                selectedAlbumId={selectedAlbumId}
-                onBack={() => setView("recent")}
-                onPlayTrack={(t) => void playTrack(t)}
-                onImport={handleImport}
-              />
+              selectedAlbumId ? (
+                <AlbumDetail
+                  tracks={tracks}
+                  currentTrackId={current?.id ?? null}
+                  playing={playing}
+                  selectedAlbumId={selectedAlbumId}
+                  onBack={() => setSelectedAlbumId(null)}
+                  onPlayTrack={(t) => void playTrack(t)}
+                  onImport={handleImport}
+                />
+              ) : (
+                <AlbumsView
+                  albums={buildAlbums(filteredTracks)}
+                  tracks={filteredTracks}
+                  onOpenAlbum={(id) => setSelectedAlbumId(id)}
+                />
+              )
             ) : null}
 
             {view === "artists" ? (
@@ -459,7 +492,13 @@ export function AppShell() {
             ) : null}
 
             {view === "settings" ? (
-              <PlaceholderView view="settings" />
+              <SettingsView
+                trackCount={tracks.length}
+                queueCount={queue.length}
+                onImport={handleImport}
+                onClearLibrary={() => void handleClearLibrary()}
+                importing={busy}
+              />
             ) : null}
           </div>
 
@@ -471,6 +510,8 @@ export function AppShell() {
             onRemove={(id) => setQueue((q) => q.filter((t) => t.id !== id))}
             onClear={() => setQueue([])}
             history={history}
+            autoplay={autoplay}
+            onToggleAutoplay={() => setAutoplay((v) => !v)}
           />
         </main>
       </div>

@@ -27,6 +27,7 @@ export interface PersistedState {
   tracks?: ScannedTrack[] | null;
   shuffle?: boolean | null;
   repeat?: "off" | "all" | "one" | null;
+  autoplay?: boolean | null;
 }
 
 const ARTS: ArtVariant[] = [

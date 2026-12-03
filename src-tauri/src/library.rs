@@ -150,6 +150,7 @@ pub struct PersistedState {
     pub tracks: Option<Vec<ScannedTrack>>,
     pub shuffle: Option<bool>,
     pub repeat: Option<String>,
+    pub autoplay: Option<bool>,
 }
 
 pub fn state_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {

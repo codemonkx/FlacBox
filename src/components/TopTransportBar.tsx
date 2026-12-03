@@ -207,9 +207,10 @@ export function TopTransportBar({
 
         <button
           type="button"
-          aria-label="Lyrics"
-          title="Lyrics"
-          className="grid h-8 w-8 place-items-center rounded-lg transition-colors hover:bg-white/[0.06]"
+          aria-label="Lyrics (not available)"
+          title="Lyrics not available in local-only mode"
+          disabled
+          className="grid h-8 w-8 place-items-center rounded-lg opacity-40 cursor-default"
         >
           <MessageSquare
             size={12}

@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::BufReader,
+    io::{BufReader, Seek, SeekFrom},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -276,14 +276,42 @@ impl AudioEngine {
         let engine = self.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<Option<u64>, String> {
-                let file =
+                let mut file =
                     File::open(&path_buf).map_err(|e| format!("failed to open file: {e}"))?;
+                
+                // Get file size and duration for seek calculation
+                let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+                let duration_ms = if seek > 0 && file_size > 0 {
+                    // We need to create a temporary decoder to get duration
+                    let temp_file = File::open(&path_buf).map_err(|e| format!("failed to open file: {e}"))?;
+                    let temp_decoder = Decoder::new(BufReader::new(temp_file))
+                        .map_err(|e| format!("unsupported or corrupt audio: {e}"))?;
+                    temp_decoder.total_duration().map(|d| d.as_millis() as u64)
+                } else {
+                    // Create decoder once and get duration
+                    let decoder = Decoder::new(BufReader::new(file.try_clone().map_err(|e| format!("failed to clone file: {e}"))?))
+                        .map_err(|e| format!("unsupported or corrupt audio: {e}"))?;
+                    let dur = decoder.total_duration().map(|d| d.as_millis() as u64);
+                    // Recreate decoder after getting duration
+                    let _ = file.seek(SeekFrom::Start(0));
+                    dur
+                };
+                
+                // If seeking, calculate byte offset and seek the file BEFORE creating decoder
+                if seek > 0 && seek < duration_ms.unwrap_or(u64::MAX) && file_size > 0 {
+                    if let Some(dur) = duration_ms {
+                        if dur > 0 {
+                            let seek_ratio = seek as f64 / dur as f64;
+                            let byte_offset = (file_size as f64 * seek_ratio) as u64;
+                            file.seek(SeekFrom::Start(byte_offset))
+                                .map_err(|e| format!("failed to seek file: {e}"))?;
+                        }
+                    }
+                }
+                
+                // Create decoder from (possibly seeked) file
                 let decoder = Decoder::new(BufReader::new(file))
                     .map_err(|e| format!("unsupported or corrupt audio: {e}"))?;
-                let duration_ms = decoder.total_duration().map(|d| d.as_millis() as u64);
-                
-                // Don't apply seek during decoder creation - it causes panics in symphonia
-                // Instead, create the source without seek and apply seek on the sink after creation
                 let source = decoder.convert_samples::<f32>();
                 
                 let mut inner = engine.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -303,10 +331,6 @@ impl AudioEngine {
                     sink.play();
                 } else {
                     sink.pause();
-                }
-                // Apply seek on the sink after it's playing (not on decoder)
-                if seek > 0 {
-                    let _ = sink.try_seek(Duration::from_millis(seek));
                 }
                 if let Some(old) = inner.sink.replace(sink) {
                     old.stop();

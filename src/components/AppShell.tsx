@@ -13,6 +13,8 @@ import { NowPlayingView } from "../views/NowPlayingView";
 import { AlbumsView } from "../views/AlbumsView";
 import { SettingsView } from "../views/SettingsView";
 import { WelcomeView } from "../views/WelcomeView";
+import { LyricsView } from "../views/LyricsView";
+import { SearchResultsView } from "../views/SearchResultsView";
 import { isTauri } from "../lib/window";
 import {
   audioListDevices,
@@ -79,6 +81,9 @@ export function AppShell() {
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [showWelcome, setShowWelcome] = useState(true);
   const [scanProgress] = useState<{ current: number; total: number; currentFile?: string } | null>(null);
+  const [lyricsActive, setLyricsActive] = useState(false);
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const tracksRef = useRef<Track[]>([]);
   const queueRef = useRef<Track[]>([]);
   const currentRef = useRef<Track | null>(null);
@@ -423,6 +428,22 @@ export function AppShell() {
       setShowWelcome(false);
     }
   }, [tracks.length, busy, scanProgress]);
+
+  // Search results handling
+  useEffect(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      const results = tracks.filter((t) =>
+        [t.title, t.artist, t.album, t.codec, t.path ?? ""].some((v) => v.toLowerCase().includes(q)),
+      );
+      setSearchResults(results);
+      setSearchQuery(q);
+      if (view !== "search-results") setView("search-results");
+    } else {
+      setSearchResults([]);
+      setSearchQuery("");
+    }
+  }, [search, tracks, view]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -861,6 +882,44 @@ export function AppShell() {
                     onToggleMediaKeys={handleToggleMediaKeys}
                     enableScrobbling={enableScrobbling}
                     onToggleScrobbling={handleToggleScrobbling}
+                  />
+                ) : null}
+
+                {view === "search-results" ? (
+                  <SearchResultsView
+                    query={searchQuery}
+                    tracks={searchResults}
+                    onClear={() => {
+                      setSearch("");
+                      setSearchResults([]);
+                      setSearchQuery("");
+                      setView("recent");
+                    }}
+                    onPlayTrack={(t) => void playTrack(t)}
+                    onOpenAlbum={(id) => {
+                      setSelectedAlbumId(id);
+                      setView("albums");
+                    }}
+                  />
+                ) : null}
+
+                {view === "lyrics" ? (
+                  <LyricsView
+                    current={current}
+                    playing={playing}
+                    positionMs={positionMs}
+                    durationMs={durationMs || current?.durationMs || 0}
+                    onBack={() => setLyricsActive(false)}
+                    onTogglePlay={handleTogglePlay}
+                    onPrev={() => void playPrev()}
+                    onNext={() => void playNext()}
+                    onVolumeChange={handleVolume}
+                    volume={volume}
+                    onToggleQueue={() => setQueueOpen((v) => !v)}
+                    queueOpen={queueOpen}
+                    onToggleLyrics={() => setLyricsActive(false)}
+                    lyricsActive={lyricsActive}
+                    showDynamicMesh={showDynamicMesh}
                   />
                 ) : null}
               </>

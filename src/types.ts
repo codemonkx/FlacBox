@@ -1,4 +1,4 @@
-export type ViewId = "recent" | "albums" | "artists" | "songs" | "now-playing" | "settings";
+export type ViewId = "recent" | "albums" | "artists" | "songs" | "now-playing" | "settings" | "search-results" | "lyrics";
 
 export type ArtVariant =
   | "sunset"

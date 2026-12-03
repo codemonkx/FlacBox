@@ -299,14 +299,14 @@ impl AudioEngine {
                 let sink =
                     Sink::try_new(handle).map_err(|e| format!("failed to create sink: {e}"))?;
                 sink.append(source);
-                // Apply seek on the sink after creation (not on decoder)
-                if seek > 0 {
-                    let _ = sink.try_seek(Duration::from_millis(seek));
-                }
                 if autoplay {
                     sink.play();
                 } else {
                     sink.pause();
+                }
+                // Apply seek on the sink after it's playing (not on decoder)
+                if seek > 0 {
+                    let _ = sink.try_seek(Duration::from_millis(seek));
                 }
                 if let Some(old) = inner.sink.replace(sink) {
                     old.stop();
@@ -408,7 +408,18 @@ impl AudioEngine {
         let Some(path) = path else {
             return Err("no track loaded".to_string());
         };
-        self.open(path, Some(target), was_playing)
+        // Pass seek=0 to avoid decoder seek panic, then seek on sink after creation
+        self.open(path, Some(0), was_playing).and_then(|snap| {
+            if snap.generation > 0 {
+                // Seek on the sink after it's created and playing
+                let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+                if inner.generation == snap.generation && inner.sink.is_some() {
+                    let target = inner.duration_ms.map(|d| position_ms.min(d)).unwrap_or(position_ms);
+                    let _ = inner.sink.as_ref().map(|sink| sink.try_seek(Duration::from_millis(target)));
+                }
+            }
+            Ok(snap)
+        })
     }
 
     pub fn set_volume(&self, volume: f32) -> AudioSnapshot {

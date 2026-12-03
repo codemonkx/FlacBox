@@ -18,6 +18,7 @@ function QueueRow({
   onDragOver,
   onDrop,
   onDragEnd,
+  onMove,
 }: {
   track: Track;
   index: number;
@@ -30,6 +31,7 @@ function QueueRow({
   onDragOver?: () => void;
   onDrop?: () => void;
   onDragEnd?: () => void;
+  onMove?: (from: number, to: number) => void;
 }) {
   return (
     <div
@@ -69,12 +71,22 @@ function QueueRow({
       )}
     >
       {draggable ? (
-        <span
-          aria-hidden="true"
-          className="grid h-6 w-4 shrink-0 cursor-grab place-items-center text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
+        <button
+          type="button"
+          aria-label={`Reorder ${track.title}. Alt+ArrowUp/Down to move.`}
+          onKeyDown={(event) => {
+            if (event.altKey && event.key === "ArrowUp") {
+              event.preventDefault();
+              onMove?.(index, index - 1);
+            } else if (event.altKey && event.key === "ArrowDown") {
+              event.preventDefault();
+              onMove?.(index, index + 1);
+            }
+          }}
+          className="grid h-6 w-4 shrink-0 cursor-grab place-items-center text-ink-faint opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 active:cursor-grabbing"
         >
           <GripVertical size={12} strokeWidth={1.5} />
-        </span>
+        </button>
       ) : null}
       <AlbumArt
         variant={track.art}
@@ -226,7 +238,7 @@ export function UpNextDrawer({
           <div className="flex items-center justify-between">
             <span className="text-micro text-ink-faint">PLAYING NEXT</span>
             {queue.length > 1 ? (
-              <span className="text-micro text-ink-faint/70">Drag to reorder</span>
+              <span className="text-micro text-ink-faint/70">Drag to reorder (Alt+↑/↓)</span>
             ) : null}
           </div>
           {queue.length === 0 ? (
@@ -258,6 +270,7 @@ export function UpNextDrawer({
                   setDragIndex(null);
                   setOverIndex(null);
                 }}
+                onMove={onReorder}
                 onRemove={() => onRemove(track.id)}
               />
             ))

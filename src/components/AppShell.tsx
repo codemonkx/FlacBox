@@ -39,6 +39,8 @@ import {
 import { moveItem } from "../lib/queue";
 import {
   DEFAULT_SHORTCUTS,
+  SHORTCUT_LABELS,
+  findShortcutConflict,
   keyFromEvent,
   mergeShortcuts,
   type ShortcutAction,
@@ -615,7 +617,15 @@ export function AppShell() {
   }, [missingPaths]);
 
   const handleChangeShortcut = useCallback((action: ShortcutAction, key: string) => {
-    setShortcuts((prev) => ({ ...prev, [action]: key }));
+    setShortcuts((prev) => {
+      const conflict = findShortcutConflict(prev, action, key);
+      if (conflict) {
+        setError(`Shortcut conflicts with "${SHORTCUT_LABELS[conflict]}".`);
+        return prev;
+      }
+      setError(null);
+      return { ...prev, [action]: key };
+    });
   }, []);
 
   const handleResetShortcuts = useCallback(() => {

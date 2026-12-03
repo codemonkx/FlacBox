@@ -110,6 +110,40 @@ fn extract_cover(tagged: &lofty::file::TaggedFile) -> Option<(Vec<u8>, String)> 
     Some((pic.data().to_vec(), mime_label(pic.mime_type()?)))
 }
 
+fn sidecar_cover(path: &Path) -> Option<(Vec<u8>, String)> {
+    let parent = path.parent()?;
+    let stem = path.file_stem()?.to_string_lossy().to_lowercase();
+    let names = [
+        format!("{stem}.jpg"),
+        format!("{stem}.jpeg"),
+        format!("{stem}.png"),
+        "cover.jpg".to_string(),
+        "cover.jpeg".to_string(),
+        "cover.png".to_string(),
+        "folder.jpg".to_string(),
+        "folder.jpeg".to_string(),
+        "folder.png".to_string(),
+        "front.jpg".to_string(),
+        "front.jpeg".to_string(),
+        "front.png".to_string(),
+    ];
+    for name in names {
+        let candidate = parent.join(name);
+        if !candidate.is_file() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&candidate) else {
+            continue;
+        };
+        let mime = match candidate.extension().and_then(|s| s.to_str()).unwrap_or("") {
+            "png" => "image/png",
+            _ => "image/jpeg",
+        };
+        return Some((bytes, mime.to_string()));
+    }
+    None
+}
+
 fn cover_data_url(bytes: &[u8], mime: &str) -> String {
     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
     format!("data:{mime};base64,{b64}")
@@ -287,7 +321,9 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
         let codec = codec_label(&path, props);
         let art = art_from_seed(&album);
 
-        let (track_cover, cover_file, cover_mime) = match extract_cover(&tagged) {
+        let (track_cover, cover_file, cover_mime) = match extract_cover(&tagged)
+            .or_else(|| sidecar_cover(&path))
+        {
             Some((bytes, mime)) => {
                 let mut file_name = None;
                 if let Some(dir) = &cover_root {

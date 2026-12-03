@@ -12,16 +12,22 @@ import {
 import type { CacheStats } from "../lib/library";
 import { formatBytes } from "../lib/library";
 import type { ShortcutAction, Shortcuts } from "../lib/shortcuts";
-import { SHORTCUT_LABELS, formatShortcut, keyFromEvent } from "../lib/shortcuts";
+import {
+  SHORTCUT_LABELS,
+  formatShortcut,
+  keyFromEvent,
+} from "../lib/shortcuts";
 import { cx } from "../lib/cx";
 
 function ShortcutRow({
   action,
   value,
+  conflict,
   onChange,
 }: {
   action: ShortcutAction;
   value: string;
+  conflict: string | null;
   onChange: (key: string) => void;
 }) {
   const [recording, setRecording] = useState(false);
@@ -32,44 +38,50 @@ function ShortcutRow({
   }, [recording]);
 
   return (
-    <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-white/[0.03] px-2.5 py-1.5">
-      <span className="text-meta text-ink-dim">{SHORTCUT_LABELS[action]}</span>
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-label={`Change ${SHORTCUT_LABELS[action]} shortcut`}
-        onClick={() => setRecording(true)}
-        onKeyDown={(event) => {
-          if (!recording) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (event.key === "Escape") {
+    <div className="flex flex-col gap-1 rounded-lg border border-line bg-white/[0.03] px-2.5 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-meta text-ink-dim">{SHORTCUT_LABELS[action]}</span>
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-label={`Change ${SHORTCUT_LABELS[action]} shortcut`}
+          onClick={() => setRecording(true)}
+          onKeyDown={(event) => {
+            if (!recording) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === "Escape") {
+              setRecording(false);
+              return;
+            }
+            const binding = keyFromEvent(event.nativeEvent);
+            if (!binding) return;
+            onChange(binding);
             setRecording(false);
-            return;
-          }
-          if (
-            ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Tab"].includes(event.key)
-          ) {
-            return;
-          }
-          onChange(keyFromEvent(event.nativeEvent));
-          setRecording(false);
-        }}
-        className={cx(
-          "min-w-[68px] rounded-md border px-2 py-0.5 text-center text-meta font-medium transition-colors",
-          recording
-            ? "border-accent-bright bg-accent/10 text-accent-bright"
-            : "border-line bg-white/[0.04] text-ink-soft hover:bg-white/[0.07]",
-        )}
-      >
-        {recording ? "Press…" : formatShortcut(value)}
-      </button>
+          }}
+          className={cx(
+            "min-w-[68px] rounded-md border px-2 py-0.5 text-center text-meta font-medium transition-colors",
+            recording
+              ? "border-accent-bright bg-accent/10 text-accent-bright"
+              : "border-line bg-white/[0.04] text-ink-soft hover:bg-white/[0.07]",
+          )}
+        >
+          {recording ? "Press…" : formatShortcut(value)}
+        </button>
+      </div>
+      {conflict ? <span className="text-micro text-amber-200">Conflicts with {conflict}</span> : null}
     </div>
   );
 }
 
 /** One card matching the FigCraft Settings columns (557×472, radius 16, #252528). */
-function SettingsCard({ children, className }: { children: ReactNode; className?: string }) {
+function SettingsCard({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <section
       className={cx(
@@ -122,7 +134,9 @@ export function SettingsView({
   onResetShortcuts: () => void;
 }) {
   const deviceOptions =
-    outputDevice && !devices.includes(outputDevice) ? [outputDevice, ...devices] : devices;
+    outputDevice && !devices.includes(outputDevice)
+      ? [outputDevice, ...devices]
+      : devices;
 
   return (
     <div className="flex flex-col gap-6 px-8 pb-7 pt-6">
@@ -135,9 +149,10 @@ export function SettingsView({
             Audio Playback
           </div>
           <p className="text-body text-ink-dim">
-            Playback uses <span className="text-ink-soft">WASAPI</span> on Windows and{" "}
-            <span className="text-ink-soft">PipeWire</span> on Linux through the native audio
-            backend. Switching devices keeps the current track and position.
+            Playback uses <span className="text-ink-soft">WASAPI</span> on Windows
+            and <span className="text-ink-soft">PipeWire</span> on Linux through
+            the native audio backend. Switching devices keeps the current track
+            and position.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -165,8 +180,7 @@ export function SettingsView({
           </div>
           {outputDevice && !devices.includes(outputDevice) ? (
             <span className="text-meta text-amber-200">
-              Saved device “{outputDevice}” is unavailable; playback uses the system default until
-              it returns.
+              Saved device “{outputDevice}” is unavailable; playback uses the system default until it returns.
             </span>
           ) : null}
           {devices.length === 0 ? (
@@ -191,18 +205,24 @@ export function SettingsView({
             </button>
           </div>
           <p className="text-body text-ink-dim">
-            Click a shortcut, then press a key to rebind it. Shortcuts are disabled while typing in
-            search or text fields.
+            Click a shortcut, then press a key to rebind it. Shortcuts are
+            disabled while typing in search or text fields.
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {(Object.keys(shortcuts) as ShortcutAction[]).map((action) => (
-              <ShortcutRow
-                key={action}
-                action={action}
-                value={shortcuts[action]}
-                onChange={(key) => onChangeShortcut(action, key)}
-              />
-            ))}
+            {(Object.keys(shortcuts) as ShortcutAction[]).map((action) => {
+              const conflict = (Object.keys(shortcuts) as ShortcutAction[]).find(
+                (other) => other !== action && shortcuts[other] === shortcuts[action],
+              );
+              return (
+                <ShortcutRow
+                  key={action}
+                  action={action}
+                  value={shortcuts[action]}
+                  conflict={conflict ? SHORTCUT_LABELS[conflict] : null}
+                  onChange={(key) => onChangeShortcut(action, key)}
+                />
+              );
+            })}
           </div>
         </SettingsCard>
 
@@ -212,8 +232,8 @@ export function SettingsView({
             Library &amp; Storage
           </div>
           <p className="text-body text-ink-dim">
-            FlacBox is a local-only player. Import audio files from your machine. No playlists,
-            folder-tree browsing, or metadata/tag editing.
+            FlacBox is a local-only player. Import audio files from your machine.
+            No playlists, folder-tree browsing, or metadata/tag editing.
           </p>
           <div className="flex items-center gap-3 text-meta text-ink-faint">
             <span>{trackCount} tracks</span>
@@ -227,7 +247,8 @@ export function SettingsView({
               disabled={importing}
               className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white/[0.04] px-4 text-body font-medium text-ink-soft hover:bg-white/[0.07] disabled:opacity-60"
             >
-              <FolderPlus size={13} strokeWidth={1.5} /> {importing ? "Importing…" : "Import Files"}
+              <FolderPlus size={13} strokeWidth={1.5} />{" "}
+              {importing ? "Importing…" : "Import Files"}
             </button>
             <button
               type="button"
@@ -243,7 +264,8 @@ export function SettingsView({
               <div className="flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2 text-body font-medium text-amber-200">
                   <AlertTriangle size={13} strokeWidth={1.5} />
-                  {missingPaths.length} missing {missingPaths.length === 1 ? "file" : "files"}
+                  {missingPaths.length} missing{" "}
+                  {missingPaths.length === 1 ? "file" : "files"}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -284,13 +306,16 @@ export function SettingsView({
             Metadata Cache
           </div>
           <p className="text-body text-ink-dim">
-            Metadata and embedded artwork are cached by file path, size, and modified time, so
-            reopening a library does not re-read every audio file.
+            Metadata and embedded artwork are cached by file path, size, and
+            modified time, so reopening a library does not re-read every audio
+            file.
           </p>
           <div className="flex items-center gap-3 text-meta text-ink-faint">
             <span>
               {cacheStats
-                ? `${cacheStats.entries} cached ${cacheStats.entries === 1 ? "file" : "files"}`
+                ? `${cacheStats.entries} cached ${
+                    cacheStats.entries === 1 ? "file" : "files"
+                  }`
                 : "Cache unavailable"}
             </span>
             {cacheStats ? (

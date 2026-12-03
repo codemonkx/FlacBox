@@ -77,20 +77,17 @@ function QueueRow({
         </span>
       ) : null}
       <AlbumArt
-        variant={track.art} coverDataUrl={track.coverDataUrl}
+        variant={track.art}
+        coverDataUrl={track.coverDataUrl}
         className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-[13px] font-medium leading-4 text-ink-soft group-hover:font-semibold group-hover:text-ink">
           {track.title}
         </span>
-        <span className="truncate text-[12px] leading-[14px] text-ink-dim">
-          {track.artist}
-        </span>
+        <span className="truncate text-[12px] leading-[14px] text-ink-dim">{track.artist}</span>
       </div>
-      <span className="shrink-0 text-meta text-ink-faint">
-        {track.duration}
-      </span>
+      <span className="shrink-0 text-meta text-ink-faint">{track.duration}</span>
       {onRemove ? (
         <button
           type="button"
@@ -210,7 +207,8 @@ export function UpNextDrawer({
         {current ? (
           <div className="flex h-[58px] items-center gap-2.5 rounded-card border border-line-strong bg-glass px-3 py-2.5">
             <AlbumArt
-              variant={current.art} coverDataUrl={current.coverDataUrl}
+              variant={current.art}
+              coverDataUrl={current.coverDataUrl}
               className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
             />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -274,12 +272,7 @@ export function UpNextDrawer({
             <p className="px-2 py-2 text-meta text-ink-faint">No playback history yet.</p>
           ) : (
             history.map((track, index) => (
-              <QueueRow
-                key={`${track.id}-${index}`}
-                track={track}
-                index={index}
-                muted
-              />
+              <QueueRow key={`${track.id}-${index}`} track={track} index={index} muted />
             ))
           )}
         </div>

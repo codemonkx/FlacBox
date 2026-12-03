@@ -34,13 +34,13 @@ Import uses a file picker only.
 
 Defaults (all rebindable in Settings):
 
-| Action | Default |
-| --- | --- |
-| Play / Pause | `Space` |
-| Next track | `N` |
-| Previous track | `P` |
+| Action              | Default   |
+| ------------------- | --------- |
+| Play / Pause        | `Space`   |
+| Next track          | `N`       |
+| Previous track      | `P`       |
 | Seek forward / back | `→` / `←` |
-| Volume up / down | `↑` / `↓` |
+| Volume up / down    | `↑` / `↓` |
 
 Shortcuts are ignored while typing in search or text fields.
 
@@ -80,9 +80,17 @@ Windows uses WASAPI and Linux uses PipeWire through the native audio backend. Ou
 selection is available in Settings and falls back to the system default when a saved device is
 no longer present.
 
-## Tests
+## Tests and checks
 
-- `npm test` runs the TypeScript unit tests (shortcut normalisation, merge, queue reorder,
-  duration formatting, album grouping).
-- `npm run build` typechecks and produces the production bundle.
-- `cargo check --manifest-path src-tauri/Cargo.toml` verifies the Rust backend.
+```bash
+npm run lint        # TypeScript typecheck
+npm test            # Vitest unit tests
+npm run build       # typecheck + production bundle
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo check --manifest-path src-tauri/Cargo.toml
+```
+
+Coverage focus: shortcut normalization/merge, queue reorder, duration/album helpers, Rust
+persisted-state versioning, cache index versioning, and cache cover GC.

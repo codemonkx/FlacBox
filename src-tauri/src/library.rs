@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
@@ -12,7 +12,10 @@ use lofty::probe::Probe;
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
-#[derive(Clone, Serialize, Deserialize)]
+pub const STATE_VERSION: u32 = 1;
+pub const CACHE_VERSION: u32 = 1;
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedTrack {
     pub id: String,
@@ -26,14 +29,14 @@ pub struct ScannedTrack {
     pub cover_data_url: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanResult {
     pub tracks: Vec<ScannedTrack>,
     pub skipped: Vec<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheStats {
     pub entries: usize,
@@ -41,8 +44,17 @@ pub struct CacheStats {
     pub path: String,
 }
 
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct CacheIndex {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    entries: HashMap<String, CacheEntry>,
+}
+
 /// One cached scan of a file on disk. Keyed by the file path.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct CacheEntry {
     mtime_ms: u64,
@@ -59,8 +71,17 @@ struct CacheEntry {
 
 fn art_from_seed(seed: &str) -> String {
     const ARTS: [&str; 11] = [
-        "sunset", "blonde", "currents", "after-hours", "orange", "spaces", "violet", "gold", "mint",
-        "ember", "ocean",
+        "sunset",
+        "blonde",
+        "currents",
+        "after-hours",
+        "orange",
+        "spaces",
+        "violet",
+        "gold",
+        "mint",
+        "ember",
+        "ocean",
     ];
     let mut hash: u32 = 2166136261;
     for b in seed.bytes() {
@@ -117,15 +138,20 @@ fn cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn load_cache_map(dir: &Path) -> HashMap<String, CacheEntry> {
+fn load_cache_index(dir: &Path) -> CacheIndex {
     let path = dir.join("index.json");
     let Ok(bytes) = fs::read(path) else {
-        return HashMap::new();
+        return CacheIndex::default();
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let parsed: CacheIndex = serde_json::from_slice(&bytes).unwrap_or_default();
+    if parsed.version != CACHE_VERSION {
+        // Old or unknown schema: start fresh; covers will be cleaned up lazily.
+        return CacheIndex::default();
+    }
+    parsed
 }
 
-fn save_cache_map(dir: &Path, cache: &HashMap<String, CacheEntry>) -> Result<(), String> {
+fn save_cache_index(dir: &Path, cache: &CacheIndex) -> Result<(), String> {
     let path = dir.join("index.json");
     let bytes = serde_json::to_vec(cache).map_err(|e| e.to_string())?;
     fs::write(path, bytes).map_err(|e| e.to_string())
@@ -166,15 +192,34 @@ fn codec_label(path: &Path, props: &lofty::properties::FileProperties) -> String
     parts.join(" ")
 }
 
+/// Remove cover files not referenced by the index. Best-effort.
+fn gc_covers(dir: &Path, cache: &CacheIndex) {
+    let cover_dir = dir.join("covers");
+    let Ok(entries) = fs::read_dir(&cover_dir) else {
+        return;
+    };
+    let referenced: HashSet<String> = cache
+        .entries
+        .values()
+        .filter_map(|e| e.cover_file.clone())
+        .collect();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !referenced.contains(&name) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
     let mut tracks = Vec::new();
     let mut skipped = Vec::new();
 
     let cache_root = cache_dir(app).ok();
     let cover_root = cache_root.as_ref().map(|dir| dir.join("covers"));
-    let mut cache = cache_root
+    let mut index = cache_root
         .as_ref()
-        .map(|dir| load_cache_map(dir))
+        .map(|dir| load_cache_index(dir))
         .unwrap_or_default();
     let mut dirty = false;
 
@@ -188,12 +233,10 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
         let stamp = file_stamp(&path);
 
         // Fast path: unchanged file, reuse the cached metadata and cover.
-        if let (Some((mtime_ms, size)), Some(entry)) = (stamp, cache.get(&raw)) {
+        if let (Some((mtime_ms, size)), Some(entry)) = (stamp, index.entries.get(&raw)) {
             if entry.mtime_ms == mtime_ms && entry.size == size {
                 let cover_data_url = match (&cover_root, &entry.cover_file, &entry.cover_mime) {
-                    (Some(dir), Some(file), Some(mime)) => {
-                        read_cover_data_url(dir, file, mime)
-                    }
+                    (Some(dir), Some(file), Some(mime)) => read_cover_data_url(dir, file, mime),
                     _ => None,
                 };
                 tracks.push(ScannedTrack {
@@ -249,7 +292,8 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
                 let mut file_name = None;
                 if let Some(dir) = &cover_root {
                     let name = cover_file_name(&raw);
-                    if fs::create_dir_all(dir).is_ok() && fs::write(dir.join(&name), &bytes).is_ok() {
+                    if fs::create_dir_all(dir).is_ok() && fs::write(dir.join(&name), &bytes).is_ok()
+                    {
                         file_name = Some(name);
                     }
                 }
@@ -257,7 +301,7 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
             }
             None => {
                 // Drop any cover left from a previous scan of the same path.
-                if let Some(previous) = cache.get(&raw) {
+                if let Some(previous) = index.entries.get(&raw) {
                     if let (Some(dir), Some(file)) = (&cover_root, &previous.cover_file) {
                         let _ = fs::remove_file(dir.join(file));
                     }
@@ -267,7 +311,7 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
         };
 
         if let Some((mtime_ms, size)) = stamp {
-            cache.insert(
+            index.entries.insert(
                 raw.clone(),
                 CacheEntry {
                     mtime_ms,
@@ -300,16 +344,33 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
 
     if dirty {
         if let Some(dir) = &cache_root {
-            let _ = save_cache_map(dir, &cache);
+            index.version = CACHE_VERSION;
+            let _ = save_cache_index(dir, &index);
+            gc_covers(dir, &index);
         }
     }
 
     ScanResult { tracks, skipped }
 }
 
+/// Drop cache entries whose files are no longer in the library. Best-effort.
+pub fn prune_cache(app: &tauri::AppHandle, keep_paths: Vec<String>) -> Result<(), String> {
+    let dir = cache_dir(app)?;
+    let mut index = load_cache_index(&dir);
+    let keep: HashSet<String> = keep_paths.into_iter().collect();
+    let before = index.entries.len();
+    index.entries.retain(|path, _| keep.contains(path));
+    if index.entries.len() != before {
+        index.version = CACHE_VERSION;
+        save_cache_index(&dir, &index)?;
+        gc_covers(&dir, &index);
+    }
+    Ok(())
+}
+
 pub fn cache_stats(app: &tauri::AppHandle) -> CacheStats {
     let dir = cache_dir(app).unwrap_or_default();
-    let cache = load_cache_map(&dir);
+    let index = load_cache_index(&dir);
     let mut bytes = fs::metadata(dir.join("index.json"))
         .map(|m| m.len())
         .unwrap_or(0);
@@ -321,7 +382,7 @@ pub fn cache_stats(app: &tauri::AppHandle) -> CacheStats {
         }
     }
     CacheStats {
-        entries: cache.len(),
+        entries: index.entries.len(),
         bytes,
         path: dir.to_string_lossy().to_string(),
     }
@@ -335,9 +396,11 @@ pub fn clear_cache(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedState {
+    #[serde(default)]
+    pub version: u32,
     pub volume: Option<f32>,
     pub last_path: Option<String>,
     pub queue_paths: Option<Vec<String>>,
@@ -359,14 +422,98 @@ pub fn state_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+pub fn normalize_persisted_state(mut state: PersistedState) -> PersistedState {
+    if state.version == 0 {
+        state.version = STATE_VERSION;
+    }
+    // Unknown future/invalid versions: keep what we can, but don't crash.
+    if state.version > STATE_VERSION {
+        state.version = STATE_VERSION;
+    }
+    state
+}
+
 pub fn load_state(app: &tauri::AppHandle) -> PersistedState {
-    let Ok(path) = state_path(app) else { return PersistedState::default(); };
-    let Ok(bytes) = fs::read(path) else { return PersistedState::default(); };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let Ok(path) = state_path(app) else {
+        return PersistedState::default();
+    };
+    let Ok(bytes) = fs::read(path) else {
+        return PersistedState::default();
+    };
+    let state = serde_json::from_slice(&bytes).unwrap_or_default();
+    normalize_persisted_state(state)
 }
 
 pub fn save_state(app: &tauri::AppHandle, state: &PersistedState) -> Result<(), String> {
     let path = state_path(app)?;
-    let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
+    let mut normalized = state.clone();
+    normalized.version = STATE_VERSION;
+    let bytes = serde_json::to_vec_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_state_version() {
+        let s = normalize_persisted_state(PersistedState::default());
+        assert_eq!(s.version, STATE_VERSION);
+        let future = normalize_persisted_state(PersistedState {
+            version: 99,
+            volume: Some(0.5),
+            ..Default::default()
+        });
+        assert_eq!(future.version, STATE_VERSION);
+        assert_eq!(future.volume, Some(0.5));
+    }
+
+    #[test]
+    fn cache_index_mismatch_is_ignored() {
+        let dir = std::env::temp_dir().join(format!("flacbox-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("index.json"),
+            br#"{"version":999,"entries":{"x":{"mtimeMs":1,"size":2,"title":"t","artist":"a","album":"al","durationMs":3,"codec":"FLAC","art":"sunset","coverFile":null,"coverMime":null}}}"#,
+        )
+        .unwrap();
+        let index = load_cache_index(&dir);
+        assert_eq!(index.version, 0);
+        assert!(index.entries.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cover_gc_removes_unreferenced_files() {
+        let dir = std::env::temp_dir().join(format!("flacbox-gc-{}", std::process::id()));
+        let covers = dir.join("covers");
+        fs::create_dir_all(&covers).unwrap();
+        fs::write(covers.join("keep.cover"), b"ok").unwrap();
+        fs::write(covers.join("drop.cover"), b"old").unwrap();
+        let mut index = CacheIndex {
+            version: CACHE_VERSION,
+            entries: HashMap::new(),
+        };
+        index.entries.insert(
+            "a.flac".to_string(),
+            CacheEntry {
+                mtime_ms: 1,
+                size: 1,
+                title: "t".into(),
+                artist: "a".into(),
+                album: "al".into(),
+                duration_ms: 1,
+                codec: "FLAC".into(),
+                art: "sunset".into(),
+                cover_file: Some("keep.cover".into()),
+                cover_mime: Some("image/jpeg".into()),
+            },
+        );
+        gc_covers(&dir, &index);
+        assert!(covers.join("keep.cover").exists());
+        assert!(!covers.join("drop.cover").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

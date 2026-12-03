@@ -52,8 +52,7 @@ const art: Record<ArtVariant, ReactNode> = {
     <div
       className="absolute inset-0"
       style={{
-        background:
-          "linear-gradient(145deg, #1d4ed8 0%, #2563eb 45%, #0f172a 100%)",
+        background: "linear-gradient(145deg, #1d4ed8 0%, #2563eb 45%, #0f172a 100%)",
       }}
     >
       <div className="absolute left-[22%] top-[22%] h-[48%] w-[52%] rounded-full bg-[#2563eb]/80" />
@@ -112,11 +111,17 @@ export function AlbumArt({
   className?: string;
 }) {
   return (
-    <div
-      className={cx("relative overflow-hidden bg-canvas", className)}
-      aria-hidden="true"
-    >
-      {coverDataUrl ? <img src={coverDataUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" /> : art[variant]}
+    <div className={cx("relative overflow-hidden bg-canvas", className)} aria-hidden="true">
+      {coverDataUrl ? (
+        <img
+          src={coverDataUrl}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover"
+          loading="lazy"
+        />
+      ) : (
+        art[variant]
+      )}
     </div>
   );
 }

@@ -48,11 +48,7 @@ function NavItem({
           : "h-9 border border-transparent text-nav text-ink-muted hover:bg-white/[0.04]",
       )}
     >
-      <Icon
-        size={12}
-        strokeWidth={1.5}
-        className={active ? "text-accent-icon" : "text-ink-dim"}
-      />
+      <Icon size={12} strokeWidth={1.5} className={active ? "text-accent-icon" : "text-ink-dim"} />
       <span className="truncate">{label}</span>
     </button>
   );
@@ -73,13 +69,9 @@ export function Sidebar({
   query: string;
   onQueryChange: (query: string) => void;
 }) {
-
   return (
     <aside className="flex w-60 shrink-0 flex-col gap-5 border-r border-line bg-sidebar px-4 pb-5 pt-4">
-      <div
-        className="flex h-8 items-center gap-3 px-1 select-none"
-        data-tauri-drag-region
-      >
+      <div className="flex h-8 items-center gap-3 px-1 select-none" data-tauri-drag-region>
         <div
           className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-accent"
           aria-hidden="true"

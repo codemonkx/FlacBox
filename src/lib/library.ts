@@ -22,6 +22,7 @@ export interface ScanResult {
 }
 
 export interface PersistedState {
+  version?: number | null;
   volume?: number | null;
   lastPath?: string | null;
   queuePaths?: string[] | null;
@@ -32,6 +33,8 @@ export interface PersistedState {
   outputDevice?: string | null;
   shortcuts?: Partial<Shortcuts> | null;
 }
+
+export const STATE_VERSION = 1;
 
 export interface CacheStats {
   entries: number;
@@ -153,4 +156,13 @@ export async function libraryCacheStats(): Promise<CacheStats | null> {
 export async function libraryClearCache(): Promise<void> {
   if (!isTauri) return;
   await invoke("library_clear_cache");
+}
+
+export async function libraryPruneCache(keepPaths: string[]): Promise<void> {
+  if (!isTauri) return;
+  try {
+    await invoke("library_prune_cache", { keepPaths });
+  } catch {
+    // Best-effort; stale covers are harmless.
+  }
 }

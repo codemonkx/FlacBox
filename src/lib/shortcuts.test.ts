@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_SHORTCUTS,
-  formatShortcut,
-  keyFromEvent,
-  mergeShortcuts,
-} from "./shortcuts";
+import { DEFAULT_SHORTCUTS, formatShortcut, keyFromEvent, mergeShortcuts } from "./shortcuts";
 import { moveItem } from "./queue";
 
 function keyEvent(init: Partial<KeyboardEvent>): KeyboardEvent {

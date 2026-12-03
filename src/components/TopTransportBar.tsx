@@ -1,12 +1,4 @@
-import {
-  ListMusic,
-  MessageSquare,
-  Pause,
-  Play,
-  Repeat2,
-  Shuffle,
-  Volume2,
-} from "lucide-react";
+import { ListMusic, MessageSquare, Pause, Play, Repeat2, Shuffle, Volume2 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Track } from "../types";
 import { AlbumArt } from "./AlbumArt";
@@ -91,11 +83,7 @@ export function TopTransportBar({
       className="relative z-20 flex h-16 shrink-0 select-none items-center justify-between gap-4 border-b border-line bg-bar/80 px-6 py-2 backdrop-blur-[24px]"
     >
       <div className="flex shrink-0 items-center gap-2">
-        <IconButton
-          label="Shuffle"
-          active={shuffle}
-          onClick={onToggleShuffle}
-        >
+        <IconButton label="Shuffle" active={shuffle} onClick={onToggleShuffle}>
           <Shuffle
             size={12}
             strokeWidth={1.5}
@@ -124,12 +112,7 @@ export function TopTransportBar({
           )}
         </button>
         <IconButton label="Next" size="md" onClick={onNext}>
-          <Play
-            size={12}
-            fill="currentColor"
-            strokeWidth={0}
-            className="text-ink-muted"
-          />
+          <Play size={12} fill="currentColor" strokeWidth={0} className="text-ink-muted" />
         </IconButton>
         <IconButton
           label={repeat === "one" ? "Repeat one" : repeat === "all" ? "Repeat all" : "Repeat off"}
@@ -143,7 +126,9 @@ export function TopTransportBar({
               className={repeat !== "off" ? "text-accent-bright" : "text-ink-dim"}
             />
             {repeat === "one" ? (
-              <span className="absolute -right-1 -top-1 text-[8px] font-bold leading-none text-accent-bright">1</span>
+              <span className="absolute -right-1 -top-1 text-[8px] font-bold leading-none text-accent-bright">
+                1
+              </span>
             ) : null}
           </span>
         </IconButton>
@@ -151,7 +136,11 @@ export function TopTransportBar({
 
       <div className="flex h-12 min-w-0 w-[480px] shrink items-center gap-3 rounded-lg border border-line-strong bg-white/[0.059] py-1 pl-2 pr-3 backdrop-blur-[20px]">
         {current ? (
-          <AlbumArt variant={current.art} coverDataUrl={current.coverDataUrl} className="h-9 w-9 shrink-0 rounded" />
+          <AlbumArt
+            variant={current.art}
+            coverDataUrl={current.coverDataUrl}
+            className="h-9 w-9 shrink-0 rounded"
+          />
         ) : (
           <div className="h-9 w-9 shrink-0 rounded bg-white/[0.06]" />
         )}
@@ -162,7 +151,9 @@ export function TopTransportBar({
             </span>
             {current ? <Equalizer className="shrink-0" animated={playing} /> : null}
             <span className="hidden min-w-0 truncate text-meta text-ink-dim xl:inline">
-              {current ? `${current.artist} — ${current.album}` : "Import local files to start listening"}
+              {current
+                ? `${current.artist} — ${current.album}`
+                : "Import local files to start listening"}
             </span>
             {current ? (
               <span className="ml-auto hidden h-3.5 shrink-0 items-center rounded bg-badge px-1 text-[12px] font-medium leading-[14px] text-codec xl:flex">
@@ -185,7 +176,9 @@ export function TopTransportBar({
                 background: `linear-gradient(to right, #fa2d48 0 ${progress * 100}%, #3a3a3e ${progress * 100}% 100%)`,
               }}
             />
-            <span className="w-10 text-right text-time text-ink-faint">-{formatDuration(remaining)}</span>
+            <span className="w-10 text-right text-time text-ink-faint">
+              -{formatDuration(remaining)}
+            </span>
           </div>
         </div>
       </div>
@@ -212,12 +205,7 @@ export function TopTransportBar({
           disabled
           className="grid h-8 w-8 place-items-center rounded-lg opacity-40 cursor-default"
         >
-          <MessageSquare
-            size={12}
-            strokeWidth={1.5}
-            fill="#D9D9D9"
-            className="text-[#A1A1AA]"
-          />
+          <MessageSquare size={12} strokeWidth={1.5} fill="#D9D9D9" className="text-[#A1A1AA]" />
         </button>
 
         <button
@@ -228,16 +216,10 @@ export function TopTransportBar({
           onClick={onToggleQueue}
           className={cx(
             "grid h-8 w-8 place-items-center rounded-lg border transition-colors",
-            queueOpen
-              ? "border-line-bright bg-raised"
-              : "border-line bg-raised hover:bg-[#3b3b40]",
+            queueOpen ? "border-line-bright bg-raised" : "border-line bg-raised hover:bg-[#3b3b40]",
           )}
         >
-          <ListMusic
-            size={12}
-            strokeWidth={1.5}
-            className="text-accent-icon"
-          />
+          <ListMusic size={12} strokeWidth={1.5} className="text-accent-icon" />
         </button>
 
         <WindowControls />

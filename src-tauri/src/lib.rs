@@ -3,8 +3,8 @@ mod library;
 
 use audio::{AudioEngine, AudioSnapshot};
 use library::{
-    cache_stats, clear_cache, load_state, save_state, scan_paths, CacheStats, PersistedState,
-    ScanResult,
+    cache_stats, clear_cache, load_state, prune_cache, save_state, scan_paths, CacheStats,
+    PersistedState, ScanResult,
 };
 use tauri::State;
 
@@ -76,6 +76,11 @@ fn library_clear_cache(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn library_prune_cache(app: tauri::AppHandle, keep_paths: Vec<String>) -> Result<(), String> {
+    prune_cache(&app, keep_paths)
+}
+
+#[tauri::command]
 fn library_load_state(app: tauri::AppHandle) -> PersistedState {
     load_state(&app)
 }
@@ -104,6 +109,7 @@ pub fn run() {
             library_scan,
             library_cache_stats,
             library_clear_cache,
+            library_prune_cache,
             library_load_state,
             library_save_state
         ])

@@ -8,10 +8,7 @@ export function Equalizer({
   animated?: boolean;
 }) {
   return (
-    <div
-      className={cx("flex h-3.5 items-end gap-0.5", className)}
-      aria-hidden="true"
-    >
+    <div className={cx("flex h-3.5 items-end gap-0.5", className)} aria-hidden="true">
       {[7, 14, 10].map((height, index) => (
         <span
           key={index}

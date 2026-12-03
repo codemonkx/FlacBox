@@ -12,11 +12,7 @@ import {
 import type { CacheStats } from "../lib/library";
 import { formatBytes } from "../lib/library";
 import type { ShortcutAction, Shortcuts } from "../lib/shortcuts";
-import {
-  SHORTCUT_LABELS,
-  formatShortcut,
-  keyFromEvent,
-} from "../lib/shortcuts";
+import { SHORTCUT_LABELS, formatShortcut, keyFromEvent } from "../lib/shortcuts";
 import { cx } from "../lib/cx";
 
 function ShortcutRow({
@@ -52,9 +48,7 @@ function ShortcutRow({
             return;
           }
           if (
-            ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Tab"].includes(
-              event.key,
-            )
+            ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Tab"].includes(event.key)
           ) {
             return;
           }
@@ -75,13 +69,7 @@ function ShortcutRow({
 }
 
 /** One card matching the FigCraft Settings columns (557×472, radius 16, #252528). */
-function SettingsCard({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
+function SettingsCard({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <section
       className={cx(
@@ -102,6 +90,7 @@ export function SettingsView({
   importing,
   missingPaths,
   onRemoveMissing,
+  onRescanMissing,
   devices,
   outputDevice,
   onSelectDevice,
@@ -120,6 +109,7 @@ export function SettingsView({
   importing: boolean;
   missingPaths: string[];
   onRemoveMissing: () => void;
+  onRescanMissing: () => void;
   devices: string[];
   outputDevice: string | null;
   onSelectDevice: (device: string | null) => void;
@@ -132,9 +122,7 @@ export function SettingsView({
   onResetShortcuts: () => void;
 }) {
   const deviceOptions =
-    outputDevice && !devices.includes(outputDevice)
-      ? [outputDevice, ...devices]
-      : devices;
+    outputDevice && !devices.includes(outputDevice) ? [outputDevice, ...devices] : devices;
 
   return (
     <div className="flex flex-col gap-6 px-8 pb-7 pt-6">
@@ -147,10 +135,9 @@ export function SettingsView({
             Audio Playback
           </div>
           <p className="text-body text-ink-dim">
-            Playback uses <span className="text-ink-soft">WASAPI</span> on Windows
-            and <span className="text-ink-soft">PipeWire</span> on Linux through
-            the native audio backend. Switching devices keeps the current track
-            and position.
+            Playback uses <span className="text-ink-soft">WASAPI</span> on Windows and{" "}
+            <span className="text-ink-soft">PipeWire</span> on Linux through the native audio
+            backend. Switching devices keeps the current track and position.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -176,6 +163,12 @@ export function SettingsView({
               <RefreshCw size={13} strokeWidth={1.5} />
             </button>
           </div>
+          {outputDevice && !devices.includes(outputDevice) ? (
+            <span className="text-meta text-amber-200">
+              Saved device “{outputDevice}” is unavailable; playback uses the system default until
+              it returns.
+            </span>
+          ) : null}
           {devices.length === 0 ? (
             <span className="text-meta text-ink-faint">
               No selectable output devices reported by the system.
@@ -198,8 +191,8 @@ export function SettingsView({
             </button>
           </div>
           <p className="text-body text-ink-dim">
-            Click a shortcut, then press a key to rebind it. Shortcuts are
-            disabled while typing in search or text fields.
+            Click a shortcut, then press a key to rebind it. Shortcuts are disabled while typing in
+            search or text fields.
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {(Object.keys(shortcuts) as ShortcutAction[]).map((action) => (
@@ -219,8 +212,8 @@ export function SettingsView({
             Library &amp; Storage
           </div>
           <p className="text-body text-ink-dim">
-            FlacBox is a local-only player. Import audio files from your machine.
-            No playlists, folder-tree browsing, or metadata/tag editing.
+            FlacBox is a local-only player. Import audio files from your machine. No playlists,
+            folder-tree browsing, or metadata/tag editing.
           </p>
           <div className="flex items-center gap-3 text-meta text-ink-faint">
             <span>{trackCount} tracks</span>
@@ -234,8 +227,7 @@ export function SettingsView({
               disabled={importing}
               className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white/[0.04] px-4 text-body font-medium text-ink-soft hover:bg-white/[0.07] disabled:opacity-60"
             >
-              <FolderPlus size={13} strokeWidth={1.5} />{" "}
-              {importing ? "Importing…" : "Import Files"}
+              <FolderPlus size={13} strokeWidth={1.5} /> {importing ? "Importing…" : "Import Files"}
             </button>
             <button
               type="button"
@@ -251,16 +243,24 @@ export function SettingsView({
               <div className="flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2 text-body font-medium text-amber-200">
                   <AlertTriangle size={13} strokeWidth={1.5} />
-                  {missingPaths.length} missing{" "}
-                  {missingPaths.length === 1 ? "file" : "files"}
+                  {missingPaths.length} missing {missingPaths.length === 1 ? "file" : "files"}
                 </span>
-                <button
-                  type="button"
-                  onClick={onRemoveMissing}
-                  className="rounded-md border border-line px-2.5 py-1 text-meta font-medium text-accent-bright hover:bg-accent/10"
-                >
-                  Remove from library
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onRescanMissing}
+                    className="rounded-md border border-line px-2.5 py-1 text-meta font-medium text-ink-soft hover:bg-white/[0.07]"
+                  >
+                    Rescan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRemoveMissing}
+                    className="rounded-md border border-line px-2.5 py-1 text-meta font-medium text-accent-bright hover:bg-accent/10"
+                  >
+                    Remove from library
+                  </button>
+                </div>
               </div>
               <ul className="scrollbar-slim max-h-24 overflow-y-auto text-meta text-ink-faint">
                 {missingPaths.slice(0, 20).map((path) => (
@@ -284,16 +284,13 @@ export function SettingsView({
             Metadata Cache
           </div>
           <p className="text-body text-ink-dim">
-            Metadata and embedded artwork are cached by file path, size, and
-            modified time, so reopening a library does not re-read every audio
-            file.
+            Metadata and embedded artwork are cached by file path, size, and modified time, so
+            reopening a library does not re-read every audio file.
           </p>
           <div className="flex items-center gap-3 text-meta text-ink-faint">
             <span>
               {cacheStats
-                ? `${cacheStats.entries} cached ${
-                    cacheStats.entries === 1 ? "file" : "files"
-                  }`
+                ? `${cacheStats.entries} cached ${cacheStats.entries === 1 ? "file" : "files"}`
                 : "Cache unavailable"}
             </span>
             {cacheStats ? (

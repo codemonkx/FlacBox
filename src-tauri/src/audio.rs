@@ -93,8 +93,9 @@ impl AudioEngine {
                         .map_err(|e| format!("audio output unavailable: {e}"))?,
                 }
             }
-            None => OutputStream::try_default()
-                .map_err(|e| format!("audio output unavailable: {e}"))?,
+            None => {
+                OutputStream::try_default().map_err(|e| format!("audio output unavailable: {e}"))?
+            }
         };
         inner._stream = Some(stream);
         inner.handle = Some(handle);
@@ -118,12 +119,20 @@ impl AudioEngine {
     }
 
     fn sync_position(inner: &mut Inner) {
-        if inner.playing {
+        if let Some(sink) = &inner.sink {
+            // Prefer the sink's own clock when available; fall back to wall time.
+            let sink_pos = sink.get_pos().as_millis() as u64;
+            if inner.playing || sink_pos > 0 {
+                inner.position_ms = sink_pos;
+            }
+        } else if inner.playing {
             if let Some(tick) = inner.last_tick {
                 let elapsed = tick.elapsed().as_millis() as u64;
                 inner.position_ms = inner.position_ms.saturating_add(elapsed);
-                inner.last_tick = Some(Instant::now());
             }
+        }
+        if inner.playing {
+            inner.last_tick = Some(Instant::now());
         }
 
         let ended_by_sink = inner.sink.as_ref().is_some_and(|sink| sink.empty());
@@ -134,10 +143,15 @@ impl AudioEngine {
                 inner.last_tick = None;
                 inner.ended = true;
             } else if !inner.playing && ended_by_sink && inner.position_ms > 0 && !inner.ended {
-                // Keep position near end for paused-near-end cases; ended is explicit.
                 inner.position_ms = inner.position_ms.min(dur);
             }
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn default_device_name() -> Option<String> {
+        let host = rodio::cpal::default_host();
+        host.default_output_device().and_then(|d| d.name().ok())
     }
 
     fn snapshot_locked(inner: &mut Inner) -> AudioSnapshot {
@@ -160,7 +174,12 @@ impl AudioEngine {
         Self::snapshot_locked(&mut inner)
     }
 
-    pub fn open(&self, path: String, seek_ms: Option<u64>, autoplay: bool) -> Result<AudioSnapshot, String> {
+    pub fn open(
+        &self,
+        path: String,
+        seek_ms: Option<u64>,
+        autoplay: bool,
+    ) -> Result<AudioSnapshot, String> {
         let path_buf = PathBuf::from(&path);
         if !path_buf.exists() {
             return Err("file not found".to_string());
@@ -187,7 +206,8 @@ impl AudioEngine {
         let engine = self.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<Option<u64>, String> {
-                let file = File::open(&path_buf).map_err(|e| format!("failed to open file: {e}"))?;
+                let file =
+                    File::open(&path_buf).map_err(|e| format!("failed to open file: {e}"))?;
                 let decoder = Decoder::new(BufReader::new(file))
                     .map_err(|e| format!("unsupported or corrupt audio: {e}"))?;
                 let duration_ms = decoder.total_duration().map(|d| d.as_millis() as u64);
@@ -203,7 +223,8 @@ impl AudioEngine {
                     .handle
                     .as_ref()
                     .ok_or_else(|| "audio output unavailable".to_string())?;
-                let sink = Sink::try_new(handle).map_err(|e| format!("failed to create sink: {e}"))?;
+                let sink =
+                    Sink::try_new(handle).map_err(|e| format!("failed to create sink: {e}"))?;
                 sink.set_volume(volume);
                 sink.append(source);
                 if autoplay {
@@ -279,14 +300,39 @@ impl AudioEngine {
     }
 
     pub fn seek(&self, position_ms: u64) -> Result<AudioSnapshot, String> {
-        let (path, was_playing) = {
-            let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-            (inner.path.as_ref().map(|p| p.to_string_lossy().to_string()), inner.playing)
-        };
+        // Fast path: seek in-place when the sink supports it.
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        Self::sync_position(&mut inner);
+        let target = inner
+            .duration_ms
+            .map(|d| position_ms.min(d))
+            .unwrap_or(position_ms);
+        let has_path = inner.path.is_some();
+        let try_in_place = inner.sink.is_some() && has_path;
+        if try_in_place {
+            let seek_ok = inner
+                .sink
+                .as_ref()
+                .and_then(|sink| sink.try_seek(Duration::from_millis(target)).ok())
+                .is_some();
+            if seek_ok {
+                inner.position_ms = target;
+                inner.ended = false;
+                if inner.playing {
+                    inner.last_tick = Some(Instant::now());
+                }
+                return Ok(Self::snapshot_locked(&mut inner));
+            }
+        }
+        let (path, was_playing) = (
+            inner.path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            inner.playing,
+        );
+        drop(inner);
         let Some(path) = path else {
             return Err("no track loaded".to_string());
         };
-        self.open(path, Some(position_ms), was_playing)
+        self.open(path, Some(target), was_playing)
     }
 
     pub fn set_volume(&self, volume: f32) -> AudioSnapshot {

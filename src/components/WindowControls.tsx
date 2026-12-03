@@ -1,8 +1,4 @@
-import {
-  closeWindow,
-  minimizeWindow,
-  toggleMaximizeWindow,
-} from "../lib/window";
+import { closeWindow, minimizeWindow, toggleMaximizeWindow } from "../lib/window";
 
 const controls = [
   {

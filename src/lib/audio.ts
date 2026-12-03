@@ -57,9 +57,7 @@ export async function audioListDevices(): Promise<string[]> {
   }
 }
 
-export async function audioSetDevice(
-  device: string | null,
-): Promise<AudioSnapshot | null> {
+export async function audioSetDevice(device: string | null): Promise<AudioSnapshot | null> {
   if (!isTauri) return null;
   return invoke<AudioSnapshot>("audio_set_device", { device });
 }

@@ -28,10 +28,12 @@ import {
   formatDuration,
   libraryCacheStats,
   libraryClearCache,
+  libraryPruneCache,
   loadPersistedState,
   pickAudioFiles,
   savePersistedState,
   scanPaths,
+  STATE_VERSION,
   type CacheStats,
 } from "../lib/library";
 import { moveItem } from "../lib/queue";
@@ -74,15 +76,23 @@ export function AppShell() {
   const generationRef = useRef(0);
   const handledEndRef = useRef<number | null>(null);
 
-  useEffect(() => { tracksRef.current = tracks; }, [tracks]);
-  useEffect(() => { queueRef.current = queue; }, [queue]);
-  useEffect(() => { playingRef.current = playing; }, [playing]);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
+  useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
 
   const current = useMemo(
     () => tracks.find((t) => t.id === currentId) ?? queue.find((t) => t.id === currentId) ?? null,
     [tracks, queue, currentId],
   );
-  useEffect(() => { currentRef.current = current; }, [current]);
+  useEffect(() => {
+    currentRef.current = current;
+  }, [current]);
 
   const albums = useMemo(() => buildAlbums(tracks), [tracks]);
   const filteredTracks = useMemo(() => {
@@ -93,47 +103,55 @@ export function AppShell() {
     );
   }, [tracks, search]);
 
-  const persist = useCallback(async (next: {
-    volume?: number;
-    lastPath?: string | null;
-    queuePaths?: string[];
-    tracks?: Track[];
-    shuffle?: boolean;
-    repeat?: RepeatMode;
-    autoplay?: boolean;
-    outputDevice?: string | null;
-    shortcuts?: Shortcuts;
-  }) => {
-    try {
-      await savePersistedState({
-        volume: next.volume,
-        lastPath: next.lastPath,
-        queuePaths: next.queuePaths,
-        shuffle: next.shuffle,
-        repeat: next.repeat,
-        autoplay: next.autoplay,
-        outputDevice: next.outputDevice,
-        shortcuts: next.shortcuts,
-        tracks: next.tracks?.map((t) => ({
-          id: t.id,
-          path: t.path ?? t.id,
-          title: t.title,
-          artist: t.artist,
-          album: t.album,
-          durationMs: t.durationMs ?? 0,
-          codec: t.codec,
-          art: t.art,
-          coverDataUrl: null,
-        })),
-      });
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
+  const persist = useCallback(
+    async (next: {
+      volume?: number;
+      lastPath?: string | null;
+      queuePaths?: string[];
+      tracks?: Track[];
+      shuffle?: boolean;
+      repeat?: RepeatMode;
+      autoplay?: boolean;
+      outputDevice?: string | null;
+      shortcuts?: Shortcuts;
+    }) => {
+      try {
+        await savePersistedState({
+          version: STATE_VERSION,
+          volume: next.volume,
+          lastPath: next.lastPath,
+          queuePaths: next.queuePaths,
+          shuffle: next.shuffle,
+          repeat: next.repeat,
+          autoplay: next.autoplay,
+          outputDevice: next.outputDevice,
+          shortcuts: next.shortcuts,
+          tracks: next.tracks?.map((t) => ({
+            id: t.id,
+            path: t.path ?? t.id,
+            title: t.title,
+            artist: t.artist,
+            album: t.album,
+            durationMs: t.durationMs ?? 0,
+            codec: t.codec,
+            art: t.art,
+            coverDataUrl: null,
+          })),
+        });
+      } catch (e) {
+        console.error(e);
+      }
+    },
+    [],
+  );
 
   const applySnapshot = useCallback((snap: Awaited<ReturnType<typeof audioSnapshot>> | null) => {
     if (!snap) return;
-    if (snap.generation !== 0 && generationRef.current !== 0 && snap.generation !== generationRef.current) {
+    if (
+      snap.generation !== 0 &&
+      generationRef.current !== 0 &&
+      snap.generation !== generationRef.current
+    ) {
       return;
     }
     setPlaying(snap.playing);
@@ -143,98 +161,106 @@ export function AppShell() {
     if (snap.error) setError(snap.error);
   }, []);
 
-  const playTrack = useCallback(async (track: Track, opts?: { autoplay?: boolean; pushHistory?: boolean }) => {
-    const autoplay = opts?.autoplay ?? true;
-    const pushHistory = opts?.pushHistory ?? true;
-    if (pushHistory && currentRef.current && currentRef.current.id !== track.id) {
-      setHistory((h) => [currentRef.current as Track, ...h].slice(0, 20));
-    }
-    handledEndRef.current = null;
-    setCurrentId(track.id);
-    setDurationMs(track.durationMs ?? 0);
-    setPositionMs(0);
-    setError(null);
-    if (track.path) {
-      try {
-        const snap = await audioOpen(track.path, 0, autoplay);
-        if (snap?.generation) generationRef.current = snap.generation;
-        applySnapshot(snap);
-        if (!autoplay) {
-          const paused = await audioPause();
-          applySnapshot(paused);
+  const playTrack = useCallback(
+    async (track: Track, opts?: { autoplay?: boolean; pushHistory?: boolean }) => {
+      const autoplay = opts?.autoplay ?? true;
+      const pushHistory = opts?.pushHistory ?? true;
+      if (pushHistory && currentRef.current && currentRef.current.id !== track.id) {
+        setHistory((h) => [currentRef.current as Track, ...h].slice(0, 20));
+      }
+      handledEndRef.current = null;
+      setCurrentId(track.id);
+      setDurationMs(track.durationMs ?? 0);
+      setPositionMs(0);
+      setError(null);
+      if (track.path) {
+        try {
+          const snap = await audioOpen(track.path, 0, autoplay);
+          if (snap?.generation) generationRef.current = snap.generation;
+          applySnapshot(snap);
+          if (!autoplay) {
+            const paused = await audioPause();
+            applySnapshot(paused);
+          }
+        } catch (e) {
+          setError(String(e));
+          setPlaying(false);
         }
-      } catch (e) {
-        setError(String(e));
-        setPlaying(false);
+      } else {
+        setPlaying(autoplay);
       }
-    } else {
-      setPlaying(autoplay);
-    }
-  }, [applySnapshot]);
+    },
+    [applySnapshot],
+  );
 
-  const pickFromList = useCallback((list: Track[], current: Track | null, dir: 1 | -1) => {
-    if (list.length === 0) return null;
-    if (shuffle) {
-      if (list.length === 1) return list[0];
-      let next = current;
-      let guard = 0;
-      while ((!next || next.id === current?.id) && guard < 8) {
-        next = list[Math.floor(Math.random() * list.length)];
-        guard += 1;
+  const pickFromList = useCallback(
+    (list: Track[], current: Track | null, dir: 1 | -1) => {
+      if (list.length === 0) return null;
+      if (shuffle) {
+        if (list.length === 1) return list[0];
+        let next = current;
+        let guard = 0;
+        while ((!next || next.id === current?.id) && guard < 8) {
+          next = list[Math.floor(Math.random() * list.length)];
+          guard += 1;
+        }
+        return next ?? list[0];
       }
-      return next ?? list[0];
-    }
-    if (!current) return dir === 1 ? list[0] : list[list.length - 1];
-    const idx = list.findIndex((t) => t.id === current.id);
-    if (idx === -1) return dir === 1 ? list[0] : list[list.length - 1];
-    const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= list.length) return null;
-    return list[nextIdx];
-  }, [shuffle]);
+      if (!current) return dir === 1 ? list[0] : list[list.length - 1];
+      const idx = list.findIndex((t) => t.id === current.id);
+      if (idx === -1) return dir === 1 ? list[0] : list[list.length - 1];
+      const nextIdx = idx + dir;
+      if (nextIdx < 0 || nextIdx >= list.length) return null;
+      return list[nextIdx];
+    },
+    [shuffle],
+  );
 
   /** Pick a nearby track for autoplay: same artist, then same album, then any. */
-  const pickSimilar = useCallback((list: Track[], current: Track | null) => {
-    const pool = list.filter((t) => t.id !== current?.id);
-    if (pool.length === 0) return null;
-    if (shuffle) return pool[Math.floor(Math.random() * pool.length)];
-    if (!current) return pool[0];
-    const sameArtist = pool.filter((t) => t.artist === current.artist);
-    const sameAlbum = pool.filter((t) => t.album === current.album);
-    const candidates = sameArtist.length
-      ? sameArtist
-      : sameAlbum.length
-        ? sameAlbum
-        : pool;
-    return candidates[Math.floor(Math.random() * candidates.length)];
-  }, [shuffle]);
+  const pickSimilar = useCallback(
+    (list: Track[], current: Track | null) => {
+      const pool = list.filter((t) => t.id !== current?.id);
+      if (pool.length === 0) return null;
+      if (shuffle) return pool[Math.floor(Math.random() * pool.length)];
+      if (!current) return pool[0];
+      const sameArtist = pool.filter((t) => t.artist === current.artist);
+      const sameAlbum = pool.filter((t) => t.album === current.album);
+      const candidates = sameArtist.length ? sameArtist : sameAlbum.length ? sameAlbum : pool;
+      return candidates[Math.floor(Math.random() * candidates.length)];
+    },
+    [shuffle],
+  );
 
-  const playNext = useCallback(async (opts?: { fromEnded?: boolean }) => {
-    const fromEnded = opts?.fromEnded ?? false;
-    const cur = currentRef.current;
-    if (fromEnded && repeat === "one" && cur) {
-      await playTrack(cur, { pushHistory: false });
-      return;
-    }
+  const playNext = useCallback(
+    async (opts?: { fromEnded?: boolean }) => {
+      const fromEnded = opts?.fromEnded ?? false;
+      const cur = currentRef.current;
+      if (fromEnded && repeat === "one" && cur) {
+        await playTrack(cur, { pushHistory: false });
+        return;
+      }
 
-    const q = queueRef.current;
-    if (q.length > 0) {
-      const [next, ...rest] = q;
-      setQueue(rest);
-      await playTrack(next);
-      return;
-    }
+      const q = queueRef.current;
+      if (q.length > 0) {
+        const [next, ...rest] = q;
+        setQueue(rest);
+        await playTrack(next);
+        return;
+      }
 
-    const list = tracksRef.current;
-    if (!cur || list.length === 0) return;
-    let next = pickFromList(list, cur, 1);
-    if (!next && repeat === "all") {
-      next = shuffle ? pickFromList(list, cur, 1) : list[0];
-    }
-    if (!next && fromEnded && autoplay) {
-      next = pickSimilar(list, cur);
-    }
-    if (next) await playTrack(next);
-  }, [autoplay, pickFromList, pickSimilar, playTrack, repeat, shuffle]);
+      const list = tracksRef.current;
+      if (!cur || list.length === 0) return;
+      let next = pickFromList(list, cur, 1);
+      if (!next && repeat === "all") {
+        next = shuffle ? pickFromList(list, cur, 1) : list[0];
+      }
+      if (!next && fromEnded && autoplay) {
+        next = pickSimilar(list, cur);
+      }
+      if (next) await playTrack(next);
+    },
+    [autoplay, pickFromList, pickSimilar, playTrack, repeat, shuffle],
+  );
 
   const playPrev = useCallback(async () => {
     if (positionMs > 3000) {
@@ -268,7 +294,11 @@ export function AppShell() {
           await audioSetVolume(persisted.volume);
         }
         if (typeof persisted.shuffle === "boolean") setShuffle(persisted.shuffle);
-        if (persisted.repeat === "off" || persisted.repeat === "all" || persisted.repeat === "one") {
+        if (
+          persisted.repeat === "off" ||
+          persisted.repeat === "all" ||
+          persisted.repeat === "one"
+        ) {
           setRepeat(persisted.repeat);
         }
         if (typeof persisted.autoplay === "boolean") setAutoplay(persisted.autoplay);
@@ -299,17 +329,17 @@ export function AppShell() {
           art: (t.art as Track["art"]) ?? "sunset",
         }));
         const restorePaths = persistedTracks.map((t) => t.path).filter((p): p is string => !!p);
-        const restored = restorePaths.length ? await scanPaths(restorePaths) : { tracks: [], skipped: [] };
+        const restored = restorePaths.length
+          ? await scanPaths(restorePaths)
+          : { tracks: [], skipped: [] };
         if (!mounted) return;
 
         const rescannedByPath = new Map(restored.tracks.map((t) => [t.path, t]));
         const skippedSet = new Set(restored.skipped);
         const available = persistedTracks
-          .map((t) => (t.path ? rescannedByPath.get(t.path) ?? t : t))
+          .map((t) => (t.path ? (rescannedByPath.get(t.path) ?? t) : t))
           .filter((t) => !t.path || !skippedSet.has(t.path));
-        const missing = persistedTracks.filter(
-          (t) => t.path && skippedSet.has(t.path),
-        );
+        const missing = persistedTracks.filter((t) => t.path && skippedSet.has(t.path));
         if (available.length > 0) setTracks(available);
         setMissingTracks(missing);
         if (missing.length > 0) {
@@ -331,7 +361,9 @@ export function AppShell() {
         console.error(e);
       }
     })();
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -354,24 +386,53 @@ export function AppShell() {
     return () => window.clearInterval(id);
   }, [applySnapshot, playNext]);
 
+  // Light device hot-plug detection; cheap enough at this interval.
   useEffect(() => {
     if (!isTauri) return;
+    let cancelled = false;
+    const refresh = async () => {
+      const list = await audioListDevices();
+      if (!cancelled) setDevices(list);
+    };
+    void refresh();
+    const id = window.setInterval(refresh, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const allTracks = [...tracks, ...missingTracks];
     const t = window.setTimeout(() => {
       void persist({
         volume,
         lastPath: current?.path ?? null,
         queuePaths: queue.filter((t) => t.path).map((t) => t.path as string),
-        tracks: [...tracks, ...missingTracks],
+        tracks: allTracks,
         shuffle,
         repeat,
         autoplay,
         outputDevice,
         shortcuts,
       });
+      void libraryPruneCache(allTracks.map((t) => t.path ?? t.id));
     }, 500);
     return () => window.clearTimeout(t);
-  }, [volume, current?.path, queue, tracks, missingTracks, shuffle, repeat, autoplay, outputDevice, shortcuts, persist]);
-
+  }, [
+    volume,
+    current?.path,
+    queue,
+    tracks,
+    missingTracks,
+    shuffle,
+    repeat,
+    autoplay,
+    outputDevice,
+    shortcuts,
+    persist,
+  ]);
 
   const handleImport = useCallback(async () => {
     setBusy(true);
@@ -381,7 +442,11 @@ export function AppShell() {
       if (paths.length === 0) return;
       const result = await scanPaths(paths);
       if (result.tracks.length === 0) {
-        setError(result.skipped.length ? "Selected files could not be read." : "No supported audio files could be read.");
+        setError(
+          result.skipped.length
+            ? "Selected files could not be read."
+            : "No supported audio files could be read.",
+        );
         return;
       }
       if (result.skipped.length > 0) {
@@ -419,20 +484,26 @@ export function AppShell() {
     applySnapshot(snap);
   }, [current, applySnapshot]);
 
-  const handleSeek = useCallback(async (ms: number) => {
-    setPositionMs(ms);
-    if (!current?.path) return;
-    const snap = await audioSeek(ms);
-    applySnapshot(snap);
-  }, [current, applySnapshot]);
-
-  const handleVolume = useCallback(async (v: number) => {
-    setVolume(v);
-    if (isTauri) {
-      const snap = await audioSetVolume(v);
+  const handleSeek = useCallback(
+    async (ms: number) => {
+      setPositionMs(ms);
+      if (!current?.path) return;
+      const snap = await audioSeek(ms);
       applySnapshot(snap);
-    }
-  }, [applySnapshot]);
+    },
+    [current, applySnapshot],
+  );
+
+  const handleVolume = useCallback(
+    async (v: number) => {
+      setVolume(v);
+      if (isTauri) {
+        const snap = await audioSetVolume(v);
+        applySnapshot(snap);
+      }
+    },
+    [applySnapshot],
+  );
 
   const handleClearLibrary = useCallback(async () => {
     await audioPause().catch(() => null);
@@ -449,7 +520,17 @@ export function AppShell() {
     setMissingTracks([]);
     generationRef.current = 0;
     handledEndRef.current = null;
-    await persist({ volume, lastPath: null, queuePaths: [], tracks: [], shuffle, repeat, autoplay, outputDevice, shortcuts });
+    await persist({
+      volume,
+      lastPath: null,
+      queuePaths: [],
+      tracks: [],
+      shuffle,
+      repeat,
+      autoplay,
+      outputDevice,
+      shortcuts,
+    });
   }, [autoplay, outputDevice, persist, repeat, shortcuts, shuffle, volume]);
 
   const handleRemoveMissing = useCallback(async () => {
@@ -474,16 +555,19 @@ export function AppShell() {
     setQueue((prev) => moveItem(prev, from, to));
   }, []);
 
-  const handleSelectDevice = useCallback(async (device: string | null) => {
-    setOutputDevice(device);
-    try {
-      const snap = await audioSetDevice(device);
-      if (snap?.generation) generationRef.current = snap.generation;
-      applySnapshot(snap);
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [applySnapshot]);
+  const handleSelectDevice = useCallback(
+    async (device: string | null) => {
+      setOutputDevice(device);
+      try {
+        const snap = await audioSetDevice(device);
+        if (snap?.generation) generationRef.current = snap.generation;
+        applySnapshot(snap);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [applySnapshot],
+  );
 
   const handleRefreshDevices = useCallback(async () => {
     setDevices(await audioListDevices());
@@ -502,6 +586,34 @@ export function AppShell() {
     }
   }, []);
 
+  const handleRescanMissing = useCallback(async () => {
+    if (missingPaths.length === 0) return;
+    setBusy(true);
+    try {
+      const result = await scanPaths(missingPaths);
+      if (result.tracks.length > 0) {
+        setTracks((prev) => {
+          const byId = new Map(prev.map((t) => [t.id, t]));
+          for (const t of result.tracks) byId.set(t.id, t);
+          return [...byId.values()];
+        });
+        const found = new Set(result.tracks.map((t) => t.path));
+        setMissingPaths((prev) => prev.filter((p) => !found.has(p)));
+        setMissingTracks((prev) => prev.filter((t) => !t.path || !found.has(t.path)));
+        setError(
+          result.skipped.length ? `${result.skipped.length} file(s) are still missing.` : null,
+        );
+      } else {
+        setError("Still missing. Check that the files are connected and try again.");
+      }
+      setCacheStats(await libraryCacheStats());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [missingPaths]);
+
   const handleChangeShortcut = useCallback((action: ShortcutAction, key: string) => {
     setShortcuts((prev) => ({ ...prev, [action]: key }));
   }, []);
@@ -514,7 +626,8 @@ export function AppShell() {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable)
+        return;
       if (e.repeat) return;
       const key = keyFromEvent(e);
       if (key === shortcuts.togglePlay) {
@@ -542,7 +655,18 @@ export function AppShell() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [shortcuts, handleTogglePlay, playNext, playPrev, handleSeek, handleVolume, positionMs, durationMs, current?.durationMs, volume]);
+  }, [
+    shortcuts,
+    handleTogglePlay,
+    playNext,
+    playPrev,
+    handleSeek,
+    handleVolume,
+    positionMs,
+    durationMs,
+    current?.durationMs,
+    volume,
+  ]);
 
   return (
     <div className="h-full w-full bg-transparent">
@@ -573,11 +697,15 @@ export function AppShell() {
             shuffle={shuffle}
             onToggleShuffle={() => setShuffle((v) => !v)}
             repeat={repeat}
-            onCycleRepeat={() => setRepeat((r) => (r === "off" ? "all" : r === "all" ? "one" : "off"))}
+            onCycleRepeat={() =>
+              setRepeat((r) => (r === "off" ? "all" : r === "all" ? "one" : "off"))
+            }
           />
 
           {error ? (
-            <div className="border-b border-line bg-accent/10 px-6 py-2 text-body text-accent-bright">{error}</div>
+            <div className="border-b border-line bg-accent/10 px-6 py-2 text-body text-accent-bright">
+              {error}
+            </div>
           ) : null}
 
           {missingPaths.length > 0 ? (
@@ -585,13 +713,22 @@ export function AppShell() {
               <span className="truncate">
                 {missingPaths.length} track(s) from your saved library are missing.
               </span>
-              <button
-                type="button"
-                onClick={() => void handleRemoveMissing()}
-                className="shrink-0 rounded-md border border-line px-2.5 py-1 text-meta font-medium text-accent-bright hover:bg-accent/10"
-              >
-                Remove from library
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleRescanMissing()}
+                  className="rounded-md border border-line px-2.5 py-1 text-meta font-medium text-ink-soft hover:bg-white/[0.07]"
+                >
+                  Rescan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveMissing()}
+                  className="rounded-md border border-line px-2.5 py-1 text-meta font-medium text-accent-bright hover:bg-accent/10"
+                >
+                  Remove from library
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -604,7 +741,10 @@ export function AppShell() {
                 onImport={handleImport}
                 importing={busy}
                 onPlayTrack={(t) => void playTrack(t)}
-                onOpenAlbum={(albumId) => { setSelectedAlbumId(albumId); setView("albums"); }}
+                onOpenAlbum={(albumId) => {
+                  setSelectedAlbumId(albumId);
+                  setView("albums");
+                }}
               />
             ) : null}
 
@@ -633,7 +773,11 @@ export function AppShell() {
             ) : null}
 
             {view === "songs" ? (
-              <SongsView tracks={filteredTracks} currentTrackId={current?.id ?? null} onPlayTrack={(t) => void playTrack(t)} />
+              <SongsView
+                tracks={filteredTracks}
+                currentTrackId={current?.id ?? null}
+                onPlayTrack={(t) => void playTrack(t)}
+              />
             ) : null}
 
             {view === "now-playing" ? (
@@ -654,6 +798,7 @@ export function AppShell() {
                 importing={busy}
                 missingPaths={missingPaths}
                 onRemoveMissing={() => void handleRemoveMissing()}
+                onRescanMissing={() => void handleRescanMissing()}
                 devices={devices}
                 outputDevice={outputDevice}
                 onSelectDevice={(device) => void handleSelectDevice(device)}

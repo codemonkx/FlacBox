@@ -23,7 +23,9 @@ export function ArtistsView({
         <span className="text-meta text-ink-dim">{artists.length} artists</span>
       </div>
       {artists.length === 0 ? (
-        <div className="rounded-card border border-line bg-glass-soft px-6 py-10 text-center text-body text-ink-dim">No matching local artists.</div>
+        <div className="rounded-card border border-line bg-glass-soft px-6 py-10 text-center text-body text-ink-dim">
+          No matching local artists.
+        </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4">
           {artists.map(([artist, list]) => {
@@ -36,10 +38,16 @@ export function ArtistsView({
                 onClick={() => onPlayTrack(first)}
                 className="flex items-center gap-3 rounded-card border border-line bg-glass-soft p-3 text-left transition-colors hover:bg-white/[0.06]"
               >
-                <AlbumArt variant={first.art} coverDataUrl={first.coverDataUrl} className="h-14 w-14 shrink-0 rounded-lg border border-line-strong" />
+                <AlbumArt
+                  variant={first.art}
+                  coverDataUrl={first.coverDataUrl}
+                  className="h-14 w-14 shrink-0 rounded-lg border border-line-strong"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-row-strong text-ink">{artist}</div>
-                  <div className="truncate text-meta text-ink-dim">{albums} albums · {list.length} tracks</div>
+                  <div className="truncate text-meta text-ink-dim">
+                    {albums} albums · {list.length} tracks
+                  </div>
                 </div>
               </button>
             );

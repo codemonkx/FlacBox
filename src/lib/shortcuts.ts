@@ -1,11 +1,5 @@
 export type ShortcutAction =
-  | "togglePlay"
-  | "next"
-  | "prev"
-  | "seekForward"
-  | "seekBackward"
-  | "volumeUp"
-  | "volumeDown";
+  "togglePlay" | "next" | "prev" | "seekForward" | "seekBackward" | "volumeUp" | "volumeDown";
 
 export type Shortcuts = Record<ShortcutAction, string>;
 

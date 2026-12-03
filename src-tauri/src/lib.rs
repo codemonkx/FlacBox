@@ -1,19 +1,22 @@
 mod audio;
 mod library;
+mod tray;
+mod mpris;
 
 use audio::{AudioEngine, AudioSnapshot};
 use library::{
     cache_stats, clear_cache, load_state, prune_cache, save_state, scan_paths, CacheStats,
     PersistedState, ScanResult,
 };
-use tauri::State;
+use tauri::Emitter;
+use tray::setup_tray;
 
 struct AppState {
     audio: AudioEngine,
 }
 
 #[tauri::command]
-fn audio_snapshot(state: State<'_, AppState>) -> AudioSnapshot {
+fn audio_snapshot(state: tauri::State<'_, AppState>) -> AudioSnapshot {
     state.audio.snapshot()
 }
 
@@ -22,28 +25,28 @@ fn audio_open(
     path: String,
     seek_ms: Option<u64>,
     autoplay: Option<bool>,
-    state: State<'_, AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<AudioSnapshot, String> {
     state.audio.open(path, seek_ms, autoplay.unwrap_or(true))
 }
 
 #[tauri::command]
-fn audio_toggle(state: State<'_, AppState>) -> AudioSnapshot {
+fn audio_toggle(state: tauri::State<'_, AppState>) -> AudioSnapshot {
     state.audio.toggle()
 }
 
 #[tauri::command]
-fn audio_pause(state: State<'_, AppState>) -> AudioSnapshot {
+fn audio_pause(state: tauri::State<'_, AppState>) -> AudioSnapshot {
     state.audio.pause()
 }
 
 #[tauri::command]
-fn audio_seek(position_ms: u64, state: State<'_, AppState>) -> Result<AudioSnapshot, String> {
+fn audio_seek(position_ms: u64, state: tauri::State<'_, AppState>) -> Result<AudioSnapshot, String> {
     state.audio.seek(position_ms)
 }
 
 #[tauri::command]
-fn audio_set_volume(volume: f32, state: State<'_, AppState>) -> AudioSnapshot {
+fn audio_set_volume(volume: f32, state: tauri::State<'_, AppState>) -> AudioSnapshot {
     state.audio.set_volume(volume)
 }
 
@@ -55,7 +58,7 @@ fn audio_list_devices() -> Result<Vec<String>, String> {
 #[tauri::command]
 fn audio_set_device(
     device: Option<String>,
-    state: State<'_, AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<AudioSnapshot, String> {
     state.audio.set_device(device)
 }
@@ -63,7 +66,7 @@ fn audio_set_device(
 #[tauri::command]
 fn audio_set_replay_gain_mode(
     use_album: bool,
-    state: State<'_, AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> AudioSnapshot {
     state.audio.set_replay_gain_mode(use_album)
 }
@@ -102,6 +105,12 @@ fn library_save_state(app: tauri::AppHandle, state: PersistedState) -> Result<()
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_shell::init())
         .manage(AppState {
             audio: AudioEngine::new(),
         })
@@ -122,6 +131,10 @@ pub fn run() {
             library_load_state,
             library_save_state
         ])
+        .setup(|app| {
+            setup_tray(app.handle())?;
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running FlacBox");
 }

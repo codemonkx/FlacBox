@@ -282,10 +282,12 @@ impl AudioEngine {
                     .map_err(|e| format!("unsupported or corrupt audio: {e}"))?;
                 let duration_ms = decoder.total_duration().map(|d| d.as_millis() as u64);
                 
-                // Don't apply seek during decoder creation - it causes panics
-                // Instead, apply seek on the sink after it's created
-                let source = decoder.convert_samples::<f32>();
-
+                let source: Box<dyn Source<Item = f32> + Send> = if seek > 0 && seek < duration_ms.unwrap_or(u64::MAX) {
+                    Box::new(decoder.skip_duration(Duration::from_millis(seek)).convert_samples::<f32>())
+                } else {
+                    Box::new(decoder.convert_samples::<f32>())
+                };
+                
                 let mut inner = engine.inner.lock().unwrap_or_else(|p| p.into_inner());
                 if inner.generation != generation {
                     return Ok(duration_ms);
@@ -298,12 +300,7 @@ impl AudioEngine {
                     .ok_or_else(|| "audio output unavailable".to_string())?;
                 let sink =
                     Sink::try_new(handle).map_err(|e| format!("failed to create sink: {e}"))?;
-                sink.set_volume(volume);
                 sink.append(source);
-                // Apply seek on the sink after creation (not on decoder)
-                if seek > 0 {
-                    let _ = sink.try_seek(Duration::from_millis(seek));
-                }
                 if autoplay {
                     sink.play();
                 } else {

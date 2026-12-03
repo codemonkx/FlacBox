@@ -51,6 +51,13 @@ function ShortcutRow({
             setRecording(false);
             return;
           }
+          if (
+            ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Tab"].includes(
+              event.key,
+            )
+          ) {
+            return;
+          }
           onChange(keyFromEvent(event.nativeEvent));
           setRecording(false);
         }}

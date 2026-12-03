@@ -17,7 +17,7 @@ Import uses a file picker only.
   searchable library, and album/artist/song views.
 - **Queue** — Up Next slide-over with drag-to-reorder, remove, clear, and playback history.
   Autoplay continues with similar local tracks (same artist, then same album) when the queue
-  ends.
+  and library order run out.
 - **Persistence** — volume, last track, queue, library metadata, shuffle/repeat, autoplay,
   output device, and keyboard bindings are stored in the app data directory. Embedded artwork
   is cached on disk, not in `state.json`.

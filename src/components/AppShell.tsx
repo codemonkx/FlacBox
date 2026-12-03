@@ -60,6 +60,7 @@ export function AppShell() {
   const [repeat, setRepeat] = useState<RepeatMode>("off");
   const [autoplay, setAutoplay] = useState(true);
   const [missingPaths, setMissingPaths] = useState<string[]>([]);
+  const [missingTracks, setMissingTracks] = useState<Track[]>([]);
   const [shortcuts, setShortcuts] = useState<Shortcuts>(DEFAULT_SHORTCUTS);
   const [outputDevice, setOutputDevice] = useState<string | null>(null);
   const [devices, setDevices] = useState<string[]>([]);
@@ -303,16 +304,20 @@ export function AppShell() {
 
         const rescannedByPath = new Map(restored.tracks.map((t) => [t.path, t]));
         const skippedSet = new Set(restored.skipped);
-        const merged = persistedTracks
+        const available = persistedTracks
           .map((t) => (t.path ? rescannedByPath.get(t.path) ?? t : t))
           .filter((t) => !t.path || !skippedSet.has(t.path));
-        if (merged.length > 0) setTracks(merged);
-        if (restored.skipped.length > 0) {
-          setMissingPaths(restored.skipped);
-          setError(`${restored.skipped.length} saved track(s) could not be found.`);
+        const missing = persistedTracks.filter(
+          (t) => t.path && skippedSet.has(t.path),
+        );
+        if (available.length > 0) setTracks(available);
+        setMissingTracks(missing);
+        if (missing.length > 0) {
+          setMissingPaths(missing.map((t) => t.path as string));
+          setError(`${missing.length} saved track(s) could not be found.`);
         }
 
-        const byPath = new Map(merged.map((t) => [t.path, t]));
+        const byPath = new Map(available.map((t) => [t.path, t]));
         const last = persisted.lastPath ? byPath.get(persisted.lastPath) : undefined;
         if (last) {
           setCurrentId(last.id);
@@ -356,7 +361,7 @@ export function AppShell() {
         volume,
         lastPath: current?.path ?? null,
         queuePaths: queue.filter((t) => t.path).map((t) => t.path as string),
-        tracks,
+        tracks: [...tracks, ...missingTracks],
         shuffle,
         repeat,
         autoplay,
@@ -365,7 +370,7 @@ export function AppShell() {
       });
     }, 500);
     return () => window.clearTimeout(t);
-  }, [volume, current?.path, queue, tracks, shuffle, repeat, autoplay, outputDevice, shortcuts, persist]);
+  }, [volume, current?.path, queue, tracks, missingTracks, shuffle, repeat, autoplay, outputDevice, shortcuts, persist]);
 
 
   const handleImport = useCallback(async () => {
@@ -389,6 +394,7 @@ export function AppShell() {
       });
       const importedPaths = new Set(result.tracks.map((t) => t.path));
       setMissingPaths((prev) => prev.filter((path) => !importedPaths.has(path)));
+      setMissingTracks((prev) => prev.filter((t) => !t.path || !importedPaths.has(t.path)));
       const stats = await libraryCacheStats();
       if (stats) setCacheStats(stats);
       if (!currentRef.current) {
@@ -440,6 +446,7 @@ export function AppShell() {
     setSelectedAlbumId(null);
     setError(null);
     setMissingPaths([]);
+    setMissingTracks([]);
     generationRef.current = 0;
     handledEndRef.current = null;
     await persist({ volume, lastPath: null, queuePaths: [], tracks: [], shuffle, repeat, autoplay, outputDevice, shortcuts });
@@ -459,6 +466,7 @@ export function AppShell() {
       setDurationMs(0);
     }
     setMissingPaths([]);
+    setMissingTracks([]);
     setError(null);
   }, [missingPaths]);
 

@@ -188,7 +188,7 @@ export function UpNextDrawer({
             <span className="flex min-w-0 flex-1 flex-col gap-px">
               <span className="text-[12px] font-semibold leading-4 text-ink">Autoplay</span>
               <span className="truncate text-[11px] leading-[14px] tracking-[-0.01em] text-ink-faint">
-                Continue with similar local tracks when queue ends
+                Keep playing similar local tracks when the library ends
               </span>
             </span>
             <span

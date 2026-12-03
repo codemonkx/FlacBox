@@ -19,6 +19,7 @@ export interface ScannedTrack {
 export interface ScanResult {
   tracks: ScannedTrack[];
   skipped: string[];
+  duplicates: string[];
 }
 
 export interface PersistedState {
@@ -128,10 +129,10 @@ export async function pickAudioFiles(): Promise<string[]> {
   return Array.isArray(picked) ? picked : [picked];
 }
 
-export async function scanPaths(paths: string[]): Promise<{ tracks: Track[]; skipped: string[] }> {
-  if (!isTauri || paths.length === 0) return { tracks: [], skipped: [] };
+export async function scanPaths(paths: string[]): Promise<{ tracks: Track[]; skipped: string[]; duplicates: string[] }> {
+  if (!isTauri || paths.length === 0) return { tracks: [], skipped: [], duplicates: [] };
   const scanned = await invoke<ScanResult>("library_scan", { paths });
-  return { tracks: scanned.tracks.map(toTrack), skipped: scanned.skipped };
+  return { tracks: scanned.tracks.map(toTrack), skipped: scanned.skipped, duplicates: scanned.duplicates };
 }
 
 export async function loadPersistedState(): Promise<PersistedState> {

@@ -451,8 +451,15 @@ export function AppShell() {
         );
         return;
       }
+      const messages: string[] = [];
       if (result.skipped.length > 0) {
-        setError(`${result.skipped.length} file(s) were skipped (unsupported or unreadable).`);
+        messages.push(`${result.skipped.length} file(s) were skipped (unsupported or unreadable).`);
+      }
+      if (result.duplicates.length > 0) {
+        messages.push(`${result.duplicates.length} duplicate file(s) detected and skipped.`);
+      }
+      if (messages.length > 0) {
+        setError(messages.join(" "));
       }
       setTracks((prev) => {
         const byId = new Map(prev.map((t) => [t.id, t]));

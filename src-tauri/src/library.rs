@@ -34,6 +34,7 @@ pub struct ScannedTrack {
 pub struct ScanResult {
     pub tracks: Vec<ScannedTrack>,
     pub skipped: Vec<String>,
+    pub duplicates: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -91,6 +92,22 @@ fn art_from_seed(seed: &str) -> String {
     ARTS[(hash as usize) % ARTS.len()].to_string()
 }
 
+/// Compute a content hash for duplicate detection (first 64KB + size + mtime)
+fn file_content_hash(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).ok()?;
+    let mut buffer = [0u8; 65536];
+    let n = file.read(&mut buffer).ok()?;
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    use std::hash::{Hash, Hasher};
+    buffer[..n].hash(&mut hasher);
+    meta.len().hash(&mut hasher);
+    mtime.hash(&mut hasher);
+    Some(format!("{:x}", hasher.finish()))
+}
+
 fn mime_label(mime: &MimeType) -> String {
     match mime {
         MimeType::Jpeg => "image/jpeg",
@@ -111,7 +128,7 @@ fn extract_cover(tagged: &lofty::file::TaggedFile) -> Option<(Vec<u8>, String)> 
 }
 
 fn sidecar_cover(path: &Path) -> Option<(Vec<u8>, String)> {
-    let parent = path.parent()?;
+    let mut dir = path.parent()?;
     let stem = path.file_stem()?.to_string_lossy().to_lowercase();
     let names = [
         format!("{stem}.jpg"),
@@ -127,19 +144,21 @@ fn sidecar_cover(path: &Path) -> Option<(Vec<u8>, String)> {
         "front.jpeg".to_string(),
         "front.png".to_string(),
     ];
-    for name in names {
-        let candidate = parent.join(name);
-        if !candidate.is_file() {
-            continue;
+    for _ in 0..3 {
+        for name in &names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                let Ok(bytes) = fs::read(&candidate) else {
+                    continue;
+                };
+                let mime = match candidate.extension().and_then(|s| s.to_str()).unwrap_or("") {
+                    "png" => "image/png",
+                    _ => "image/jpeg",
+                };
+                return Some((bytes, mime.to_string()));
+            }
         }
-        let Ok(bytes) = fs::read(&candidate) else {
-            continue;
-        };
-        let mime = match candidate.extension().and_then(|s| s.to_str()).unwrap_or("") {
-            "png" => "image/png",
-            _ => "image/jpeg",
-        };
-        return Some((bytes, mime.to_string()));
+        dir = dir.parent()?;
     }
     None
 }
@@ -248,6 +267,8 @@ fn gc_covers(dir: &Path, cache: &CacheIndex) {
 pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
     let mut tracks = Vec::new();
     let mut skipped = Vec::new();
+    let mut duplicates = Vec::new();
+    let mut seen_hashes: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
     let cache_root = cache_dir(app).ok();
     let cover_root = cache_root.as_ref().map(|dir| dir.join("covers"));
@@ -365,6 +386,15 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
             dirty = true;
         }
 
+        // Duplicate detection by content hash
+        if let Some(hash) = file_content_hash(&PathBuf::from(&raw)) {
+            if let Some(existing_path) = seen_hashes.get(&hash) {
+                duplicates.push(format!("{} (duplicate of {})", raw, existing_path));
+            } else {
+                seen_hashes.insert(hash, raw.clone());
+            }
+        }
+
         tracks.push(ScannedTrack {
             id: raw.clone(),
             path: raw,
@@ -386,7 +416,7 @@ pub fn scan_paths(app: &tauri::AppHandle, paths: Vec<String>) -> ScanResult {
         }
     }
 
-    ScanResult { tracks, skipped }
+    ScanResult { tracks, skipped, duplicates }
 }
 
 /// Drop cache entries whose files are no longer in the library. Best-effort.

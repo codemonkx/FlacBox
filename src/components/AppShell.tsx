@@ -12,6 +12,7 @@ import { ArtistsView } from "../views/ArtistsView";
 import { NowPlayingView } from "../views/NowPlayingView";
 import { AlbumsView } from "../views/AlbumsView";
 import { SettingsView } from "../views/SettingsView";
+import { WelcomeView } from "../views/WelcomeView";
 import { isTauri } from "../lib/window";
 import {
   audioListDevices,
@@ -42,7 +43,6 @@ import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_LABELS,
   findShortcutConflict,
-  keyFromEvent,
   mergeShortcuts,
   type ShortcutAction,
   type Shortcuts,
@@ -69,10 +69,16 @@ export function AppShell() {
   const [shortcuts, setShortcuts] = useState<Shortcuts>(DEFAULT_SHORTCUTS);
   const [outputDevice, setOutputDevice] = useState<string | null>(null);
   const [useAlbumGain, setUseAlbumGain] = useState(false);
+  const [showDynamicMesh, setShowDynamicMesh] = useState(true);
+  const [showCodecBadges, setShowCodecBadges] = useState(true);
+  const [enableMediaKeys, setEnableMediaKeys] = useState(false);
+  const [enableScrobbling, setEnableScrobbling] = useState(false);
   const [devices, setDevices] = useState<string[]>([]);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [search, setSearch] = useState("");
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
+  const [showWelcome, setShowWelcome] = useState(true);
+  const [scanProgress] = useState<{ current: number; total: number; currentFile?: string } | null>(null);
   const tracksRef = useRef<Track[]>([]);
   const queueRef = useRef<Track[]>([]);
   const currentRef = useRef<Track | null>(null);
@@ -80,23 +86,15 @@ export function AppShell() {
   const generationRef = useRef(0);
   const handledEndRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    tracksRef.current = tracks;
-  }, [tracks]);
-  useEffect(() => {
-    queueRef.current = queue;
-  }, [queue]);
-  useEffect(() => {
-    playingRef.current = playing;
-  }, [playing]);
+  useEffect(() => { tracksRef.current = tracks; }, [tracks]);
+  useEffect(() => { queueRef.current = queue; }, [queue]);
+  useEffect(() => { playingRef.current = playing; }, [playing]);
 
   const current = useMemo(
     () => tracks.find((t) => t.id === currentId) ?? queue.find((t) => t.id === currentId) ?? null,
     [tracks, queue, currentId],
   );
-  useEffect(() => {
-    currentRef.current = current;
-  }, [current]);
+  useEffect(() => { currentRef.current = current; }, [current]);
 
   const albums = useMemo(() => buildAlbums(tracks), [tracks]);
   const filteredTracks = useMemo(() => {
@@ -118,6 +116,10 @@ export function AppShell() {
       autoplay?: boolean;
       outputDevice?: string | null;
       useAlbumGain?: boolean;
+      showDynamicMesh?: boolean;
+      showCodecBadges?: boolean;
+      enableMediaKeys?: boolean;
+      enableScrobbling?: boolean;
       shortcuts?: Shortcuts;
     }) => {
       try {
@@ -131,6 +133,10 @@ export function AppShell() {
           autoplay: next.autoplay,
           outputDevice: next.outputDevice,
           useAlbumGain: next.useAlbumGain,
+          showDynamicMesh: next.showDynamicMesh,
+          showCodecBadges: next.showCodecBadges,
+          enableMediaKeys: next.enableMediaKeys,
+          enableScrobbling: next.enableScrobbling,
           shortcuts: next.shortcuts,
           tracks: next.tracks?.map((t) => ({
             id: t.id,
@@ -199,43 +205,41 @@ export function AppShell() {
     [applySnapshot],
   );
 
-  const pickFromList = useCallback(
-    (list: Track[], current: Track | null, dir: 1 | -1) => {
-      if (list.length === 0) return null;
-      if (shuffle) {
-        if (list.length === 1) return list[0];
-        let next = current;
-        let guard = 0;
-        while ((!next || next.id === current?.id) && guard < 8) {
-          next = list[Math.floor(Math.random() * list.length)];
-          guard += 1;
-        }
-        return next ?? list[0];
+  const pickFromList = useCallback((list: Track[], current: Track | null, dir: 1 | -1) => {
+    if (list.length === 0) return null;
+    if (shuffle) {
+      if (list.length === 1) return list[0];
+      let next = current;
+      let guard = 0;
+      while ((!next || next.id === current?.id) && guard < 8) {
+        next = list[Math.floor(Math.random() * list.length)];
+        guard += 1;
       }
-      if (!current) return dir === 1 ? list[0] : list[list.length - 1];
-      const idx = list.findIndex((t) => t.id === current.id);
-      if (idx === -1) return dir === 1 ? list[0] : list[list.length - 1];
-      const nextIdx = idx + dir;
-      if (nextIdx < 0 || nextIdx >= list.length) return null;
-      return list[nextIdx];
-    },
-    [shuffle],
-  );
+      return next ?? list[0];
+    }
+    if (!current) return dir === 1 ? list[0] : list[list.length - 1];
+    const idx = list.findIndex((t) => t.id === current.id);
+    if (idx === -1) return dir === 1 ? list[0] : list[list.length - 1];
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= list.length) return null;
+    return list[nextIdx];
+  }, [shuffle]);
 
   /** Pick a nearby track for autoplay: same artist, then same album, then any. */
-  const pickSimilar = useCallback(
-    (list: Track[], current: Track | null) => {
-      const pool = list.filter((t) => t.id !== current?.id);
-      if (pool.length === 0) return null;
-      if (shuffle) return pool[Math.floor(Math.random() * pool.length)];
-      if (!current) return pool[0];
-      const sameArtist = pool.filter((t) => t.artist === current.artist);
-      const sameAlbum = pool.filter((t) => t.album === current.album);
-      const candidates = sameArtist.length ? sameArtist : sameAlbum.length ? sameAlbum : pool;
-      return candidates[Math.floor(Math.random() * candidates.length)];
-    },
-    [shuffle],
-  );
+  const pickSimilar = useCallback((list: Track[], current: Track | null) => {
+    const pool = list.filter((t) => t.id !== current?.id);
+    if (pool.length === 0) return null;
+    if (shuffle) return pool[Math.floor(Math.random() * pool.length)];
+    if (!current) return pool[0];
+    const sameArtist = pool.filter((t) => t.artist === current.artist);
+    const sameAlbum = pool.filter((t) => t.album === current.album);
+    const candidates = sameArtist.length
+      ? sameArtist
+      : sameAlbum.length
+        ? sameAlbum
+        : pool;
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }, [shuffle]);
 
   const playNext = useCallback(
     async (opts?: { fromEnded?: boolean }) => {
@@ -318,6 +322,11 @@ export function AppShell() {
             // The saved device may no longer exist; fall back to the system default.
           }
         }
+        if (typeof persisted.useAlbumGain === "boolean") setUseAlbumGain(persisted.useAlbumGain);
+        if (typeof persisted.showDynamicMesh === "boolean") setShowDynamicMesh(persisted.showDynamicMesh);
+        if (typeof persisted.showCodecBadges === "boolean") setShowCodecBadges(persisted.showCodecBadges);
+        if (typeof persisted.enableMediaKeys === "boolean") setEnableMediaKeys(persisted.enableMediaKeys);
+        if (typeof persisted.enableScrobbling === "boolean") setEnableScrobbling(persisted.enableScrobbling);
         const availableDevices = await audioListDevices();
         if (mounted) setDevices(availableDevices);
         const cached = await libraryCacheStats();
@@ -337,7 +346,7 @@ export function AppShell() {
         const restorePaths = persistedTracks.map((t) => t.path).filter((p): p is string => !!p);
         const restored = restorePaths.length
           ? await scanPaths(restorePaths)
-          : { tracks: [], skipped: [] };
+          : { tracks: [], skipped: [], duplicates: [] };
         if (!mounted) return;
 
         const rescannedByPath = new Map(restored.tracks.map((t) => [t.path, t]));
@@ -367,9 +376,7 @@ export function AppShell() {
         console.error(e);
       }
     })();
-    return () => {
-      mounted = false;
-    };
+    return () => { mounted = false; };
   }, []);
 
   useEffect(() => {
@@ -408,23 +415,35 @@ export function AppShell() {
     };
   }, []);
 
+  // Show welcome view if library is empty
+  useEffect(() => {
+    if (tracks.length === 0 && !busy && !scanProgress) {
+      setShowWelcome(true);
+    } else {
+      setShowWelcome(false);
+    }
+  }, [tracks.length, busy, scanProgress]);
+
   useEffect(() => {
     if (!isTauri) return;
-    const allTracks = [...tracks, ...missingTracks];
     const t = window.setTimeout(() => {
       void persist({
         volume,
         lastPath: current?.path ?? null,
         queuePaths: queue.filter((t) => t.path).map((t) => t.path as string),
-        tracks: allTracks,
+        tracks: [...tracks, ...missingTracks],
         shuffle,
         repeat,
         autoplay,
         outputDevice,
         useAlbumGain,
+        showDynamicMesh,
+        showCodecBadges,
+        enableMediaKeys,
+        enableScrobbling,
         shortcuts,
       });
-      void libraryPruneCache(allTracks.map((t) => t.path ?? t.id));
+      void libraryPruneCache([...tracks, ...missingTracks].map((t) => t.path ?? t.id));
     }, 500);
     return () => window.clearTimeout(t);
   }, [
@@ -438,6 +457,10 @@ export function AppShell() {
     autoplay,
     outputDevice,
     useAlbumGain,
+    showDynamicMesh,
+    showCodecBadges,
+    enableMediaKeys,
+    enableScrobbling,
     shortcuts,
     persist,
   ]);
@@ -477,6 +500,7 @@ export function AppShell() {
       setMissingTracks((prev) => prev.filter((t) => !t.path || !importedPaths.has(t.path)));
       const stats = await libraryCacheStats();
       if (stats) setCacheStats(stats);
+      setShowWelcome(false);
       if (!currentRef.current) {
         await playTrack(result.tracks[0]);
       } else {
@@ -499,26 +523,20 @@ export function AppShell() {
     applySnapshot(snap);
   }, [current, applySnapshot]);
 
-  const handleSeek = useCallback(
-    async (ms: number) => {
-      setPositionMs(ms);
-      if (!current?.path) return;
-      const snap = await audioSeek(ms);
-      applySnapshot(snap);
-    },
-    [current, applySnapshot],
-  );
+  const handleSeek = useCallback(async (ms: number) => {
+    setPositionMs(ms);
+    if (!current?.path) return;
+    const snap = await audioSeek(ms);
+    applySnapshot(snap);
+  }, [current, applySnapshot]);
 
-  const handleVolume = useCallback(
-    async (v: number) => {
-      setVolume(v);
-      if (isTauri) {
-        const snap = await audioSetVolume(v);
-        applySnapshot(snap);
-      }
-    },
-    [applySnapshot],
-  );
+  const handleVolume = useCallback(async (v: number) => {
+    setVolume(v);
+    if (isTauri) {
+      const snap = await audioSetVolume(v);
+      applySnapshot(snap);
+    }
+  }, [applySnapshot]);
 
   const handleClearLibrary = useCallback(async () => {
     await audioPause().catch(() => null);
@@ -544,9 +562,27 @@ export function AppShell() {
       repeat,
       autoplay,
       outputDevice,
+      useAlbumGain,
+      showDynamicMesh,
+      showCodecBadges,
+      enableMediaKeys,
+      enableScrobbling,
       shortcuts,
     });
-  }, [autoplay, outputDevice, persist, repeat, shortcuts, shuffle, volume]);
+  }, [
+    autoplay,
+    enableMediaKeys,
+    enableScrobbling,
+    outputDevice,
+    persist,
+    repeat,
+    shortcuts,
+    shuffle,
+    showCodecBadges,
+    showDynamicMesh,
+    useAlbumGain,
+    volume,
+  ]);
 
   const handleRemoveMissing = useCallback(async () => {
     if (missingPaths.length === 0) return;
@@ -564,6 +600,32 @@ export function AppShell() {
     setMissingPaths([]);
     setMissingTracks([]);
     setError(null);
+  }, [missingPaths]);
+
+  const handleRescanMissing = useCallback(async () => {
+    if (missingPaths.length === 0) return;
+    setBusy(true);
+    try {
+      const result = await scanPaths(missingPaths);
+      if (result.tracks.length > 0) {
+        setTracks((prev) => {
+          const byId = new Map(prev.map((t) => [t.id, t]));
+          for (const t of result.tracks) byId.set(t.id, t);
+          return [...byId.values()];
+        });
+        const found = new Set(result.tracks.map((t) => t.path));
+        setMissingPaths((prev) => prev.filter((p) => !found.has(p)));
+        setMissingTracks((prev) => prev.filter((t) => !t.path || !found.has(t.path)));
+        setError(result.skipped.length ? `${result.skipped.length} file(s) are still missing.` : null);
+      } else {
+        setError("Still missing. Check that the files are connected and try again.");
+      }
+      setCacheStats(await libraryCacheStats());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }, [missingPaths]);
 
   const handleReorderQueue = useCallback((from: number, to: number) => {
@@ -595,6 +657,22 @@ export function AppShell() {
     }
   }, [applySnapshot, useAlbumGain]);
 
+  const handleToggleDynamicMesh = useCallback((checked: boolean) => {
+    setShowDynamicMesh(checked);
+  }, []);
+
+  const handleToggleCodecBadges = useCallback((checked: boolean) => {
+    setShowCodecBadges(checked);
+  }, []);
+
+  const handleToggleMediaKeys = useCallback((checked: boolean) => {
+    setEnableMediaKeys(checked);
+  }, []);
+
+  const handleToggleScrobbling = useCallback((checked: boolean) => {
+    setEnableScrobbling(checked);
+  }, []);
+
   const handleRefreshDevices = useCallback(async () => {
     setDevices(await audioListDevices());
   }, []);
@@ -612,34 +690,6 @@ export function AppShell() {
     }
   }, []);
 
-  const handleRescanMissing = useCallback(async () => {
-    if (missingPaths.length === 0) return;
-    setBusy(true);
-    try {
-      const result = await scanPaths(missingPaths);
-      if (result.tracks.length > 0) {
-        setTracks((prev) => {
-          const byId = new Map(prev.map((t) => [t.id, t]));
-          for (const t of result.tracks) byId.set(t.id, t);
-          return [...byId.values()];
-        });
-        const found = new Set(result.tracks.map((t) => t.path));
-        setMissingPaths((prev) => prev.filter((p) => !found.has(p)));
-        setMissingTracks((prev) => prev.filter((t) => !t.path || !found.has(t.path)));
-        setError(
-          result.skipped.length ? `${result.skipped.length} file(s) are still missing.` : null,
-        );
-      } else {
-        setError("Still missing. Check that the files are connected and try again.");
-      }
-      setCacheStats(await libraryCacheStats());
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [missingPaths]);
-
   const handleChangeShortcut = useCallback((action: ShortcutAction, key: string) => {
     setShortcuts((prev) => {
       const conflict = findShortcutConflict(prev, action, key);
@@ -655,52 +705,6 @@ export function AppShell() {
   const handleResetShortcuts = useCallback(() => {
     setShortcuts(DEFAULT_SHORTCUTS);
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable)
-        return;
-      if (e.repeat) return;
-      const key = keyFromEvent(e);
-      if (key === shortcuts.togglePlay) {
-        e.preventDefault();
-        void handleTogglePlay();
-      } else if (key === shortcuts.next) {
-        e.preventDefault();
-        void playNext();
-      } else if (key === shortcuts.prev) {
-        e.preventDefault();
-        void playPrev();
-      } else if (key === shortcuts.seekForward) {
-        e.preventDefault();
-        void handleSeek(Math.min(durationMs || current?.durationMs || 0, positionMs + 5000));
-      } else if (key === shortcuts.seekBackward) {
-        e.preventDefault();
-        void handleSeek(Math.max(0, positionMs - 5000));
-      } else if (key === shortcuts.volumeUp) {
-        e.preventDefault();
-        void handleVolume(Math.min(1, volume + 0.05));
-      } else if (key === shortcuts.volumeDown) {
-        e.preventDefault();
-        void handleVolume(Math.max(0, volume - 0.05));
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    shortcuts,
-    handleTogglePlay,
-    playNext,
-    playPrev,
-    handleSeek,
-    handleVolume,
-    positionMs,
-    durationMs,
-    current?.durationMs,
-    volume,
-  ]);
 
   return (
     <div className="h-full w-full bg-transparent">
@@ -731,15 +735,11 @@ export function AppShell() {
             shuffle={shuffle}
             onToggleShuffle={() => setShuffle((v) => !v)}
             repeat={repeat}
-            onCycleRepeat={() =>
-              setRepeat((r) => (r === "off" ? "all" : r === "all" ? "one" : "off"))
-            }
+            onCycleRepeat={() => setRepeat((r) => (r === "off" ? "all" : r === "all" ? "one" : "off"))}
           />
 
           {error ? (
-            <div className="border-b border-line bg-accent/10 px-6 py-2 text-body text-accent-bright">
-              {error}
-            </div>
+            <div className="border-b border-line bg-accent/10 px-6 py-2 text-body text-accent-bright">{error}</div>
           ) : null}
 
           {missingPaths.length > 0 ? (
@@ -767,86 +767,104 @@ export function AppShell() {
           ) : null}
 
           <div className="min-h-0 flex-1 overflow-y-auto scrollbar-slim">
-            {view === "recent" ? (
-              <RecentlyAdded
-                tracks={filteredTracks}
-                albums={albums}
-                currentTrackId={current?.id ?? null}
+            {showWelcome ? (
+              <WelcomeView
                 onImport={handleImport}
                 importing={busy}
-                onPlayTrack={(t) => void playTrack(t)}
-                onOpenAlbum={(albumId) => {
-                  setSelectedAlbumId(albumId);
-                  setView("albums");
-                }}
+                scanProgress={scanProgress}
               />
-            ) : null}
+            ) : (
+              <>
+                {view === "recent" ? (
+                  <RecentlyAdded
+                    tracks={filteredTracks}
+                    albums={albums}
+                    currentTrackId={current?.id ?? null}
+                    onImport={handleImport}
+                    importing={busy}
+                    onPlayTrack={(t) => void playTrack(t)}
+                    onOpenAlbum={(albumId) => {
+                      setSelectedAlbumId(albumId);
+                      setView("albums");
+                    }}
+                  />
+                ) : null}
 
-            {view === "albums" ? (
-              selectedAlbumId ? (
-                <AlbumDetail
-                  tracks={tracks}
-                  currentTrackId={current?.id ?? null}
-                  playing={playing}
-                  selectedAlbumId={selectedAlbumId}
-                  onBack={() => setSelectedAlbumId(null)}
-                  onPlayTrack={(t) => void playTrack(t)}
-                  onImport={handleImport}
-                />
-              ) : (
-                <AlbumsView
-                  albums={buildAlbums(filteredTracks)}
-                  tracks={filteredTracks}
-                  onOpenAlbum={(id) => setSelectedAlbumId(id)}
-                />
-              )
-            ) : null}
+                {view === "albums" ? (
+                  selectedAlbumId ? (
+                    <AlbumDetail
+                      tracks={tracks}
+                      currentTrackId={current?.id ?? null}
+                      playing={playing}
+                      selectedAlbumId={selectedAlbumId}
+                      onBack={() => setSelectedAlbumId(null)}
+                      onPlayTrack={(t) => void playTrack(t)}
+                      onImport={handleImport}
+                    />
+                  ) : (
+                    <AlbumsView
+                      albums={buildAlbums(filteredTracks)}
+                      tracks={filteredTracks}
+                      onOpenAlbum={(id) => setSelectedAlbumId(id)}
+                    />
+                  )
+                ) : null}
 
-            {view === "artists" ? (
-              <ArtistsView tracks={filteredTracks} onPlayTrack={(t) => void playTrack(t)} />
-            ) : null}
+                {view === "artists" ? (
+                  <ArtistsView tracks={filteredTracks} onPlayTrack={(t) => void playTrack(t)} />
+                ) : null}
 
-            {view === "songs" ? (
-              <SongsView
-                tracks={filteredTracks}
-                currentTrackId={current?.id ?? null}
-                onPlayTrack={(t) => void playTrack(t)}
-              />
-            ) : null}
+                {view === "songs" ? (
+                  <SongsView
+                    tracks={filteredTracks}
+                    currentTrackId={current?.id ?? null}
+                    onPlayTrack={(t) => void playTrack(t)}
+                  />
+                ) : null}
 
-            {view === "now-playing" ? (
-              <NowPlayingView
-                current={current}
-                playing={playing}
-                positionMs={positionMs}
-                durationMs={durationMs || current?.durationMs || 0}
-              />
-            ) : null}
+                {view === "now-playing" ? (
+                  <NowPlayingView
+                    current={current}
+                    playing={playing}
+                    positionMs={positionMs}
+                    durationMs={durationMs || current?.durationMs || 0}
+                  />
+                ) : null}
 
-            {view === "settings" ? (
-              <SettingsView
-                trackCount={tracks.length}
-                queueCount={queue.length}
-                onImport={handleImport}
-                onClearLibrary={() => void handleClearLibrary()}
-                importing={busy}
-                missingPaths={missingPaths}
-                onRemoveMissing={() => void handleRemoveMissing()}
-                onRescanMissing={() => void handleRescanMissing()}
-                devices={devices}
-                outputDevice={outputDevice}
-                onSelectDevice={(device) => void handleSelectDevice(device)}
-                onRefreshDevices={() => void handleRefreshDevices()}
-                cacheStats={cacheStats}
-                onRefreshCache={() => void handleRefreshCache()}
-                onClearCache={() => void handleClearCache()}
-                shortcuts={shortcuts}
-                onChangeShortcut={handleChangeShortcut}
-                onResetShortcuts={handleResetShortcuts}
-                useAlbumGain={useAlbumGain}
-                onToggleReplayGainMode={handleToggleReplayGainMode}
-              />
-            ) : null}
+                {view === "settings" ? (
+                  <SettingsView
+                    trackCount={tracks.length}
+                    queueCount={queue.length}
+                    onImport={handleImport}
+                    onClearLibrary={() => void handleClearLibrary()}
+                    importing={busy}
+                    missingPaths={missingPaths}
+                    onRemoveMissing={() => void handleRemoveMissing()}
+                    onRescanMissing={() => void handleRescanMissing()}
+                    devices={devices}
+                    outputDevice={outputDevice}
+                    onSelectDevice={(device) => void handleSelectDevice(device)}
+                    onRefreshDevices={() => void handleRefreshDevices()}
+                    cacheStats={cacheStats}
+                    onRefreshCache={() => void handleRefreshCache()}
+                    onClearCache={() => void handleClearCache()}
+                    shortcuts={shortcuts}
+                    onChangeShortcut={handleChangeShortcut}
+                    onResetShortcuts={handleResetShortcuts}
+                    useAlbumGain={useAlbumGain}
+                    onToggleReplayGainMode={handleToggleReplayGainMode}
+                    showDynamicMesh={showDynamicMesh}
+                    onToggleDynamicMesh={handleToggleDynamicMesh}
+                    showCodecBadges={showCodecBadges}
+                    onToggleCodecBadges={handleToggleCodecBadges}
+                    enableMediaKeys={enableMediaKeys}
+                    onToggleMediaKeys={handleToggleMediaKeys}
+                    enableScrobbling={enableScrobbling}
+                    onToggleScrobbling={handleToggleScrobbling}
+                  />
+                ) : null}
+              </>
+            )}
           </div>
 
           <UpNextDrawer

@@ -5,6 +5,7 @@ import {
   FolderPlus,
   HardDrive,
   Keyboard,
+  Monitor,
   RefreshCw,
   RotateCcw,
   Trash2,
@@ -74,6 +75,33 @@ function ShortcutRow({
   );
 }
 
+function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  description?: string;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          className="h-4 w-4 rounded border-line bg-white/[0.04] text-accent-bright focus:ring-accent/50 appearance-none cursor-pointer"
+        />
+        <span className="text-body text-ink-dim">{label}</span>
+      </label>
+      {description ? <span className="text-micro text-ink-faint">{description}</span> : null}
+    </div>
+  );
+}
+
 /** One card matching the FigCraft Settings columns (557×472, radius 16, #252528). */
 function SettingsCard({
   children,
@@ -115,6 +143,14 @@ export function SettingsView({
   onResetShortcuts,
   useAlbumGain,
   onToggleReplayGainMode,
+  showDynamicMesh,
+  onToggleDynamicMesh,
+  showCodecBadges,
+  onToggleCodecBadges,
+  enableMediaKeys,
+  onToggleMediaKeys,
+  enableScrobbling,
+  onToggleScrobbling,
 }: {
   trackCount: number;
   queueCount: number;
@@ -136,6 +172,14 @@ export function SettingsView({
   onResetShortcuts: () => void;
   useAlbumGain: boolean;
   onToggleReplayGainMode: (checked: boolean) => void;
+  showDynamicMesh: boolean;
+  onToggleDynamicMesh: (checked: boolean) => void;
+  showCodecBadges: boolean;
+  onToggleCodecBadges: (checked: boolean) => void;
+  enableMediaKeys: boolean;
+  onToggleMediaKeys: (checked: boolean) => void;
+  enableScrobbling: boolean;
+  onToggleScrobbling: (checked: boolean) => void;
 }) {
   const deviceOptions =
     outputDevice && !devices.includes(outputDevice)
@@ -240,6 +284,50 @@ export function SettingsView({
                 />
               );
             })}
+          </div>
+        </SettingsCard>
+
+        <SettingsCard>
+          <div className="flex items-center gap-2 text-row-strong text-ink">
+            <Monitor size={14} strokeWidth={1.5} className="text-ink-dim" />
+            Interface &amp; Controls
+          </div>
+          <p className="text-body text-ink-dim">
+            Visual and interaction preferences for the player interface.
+          </p>
+          <div className="grid grid-cols-1 gap-3">
+            <div className="rounded-lg border border-line bg-[#1C1C1E] p-3">
+              <ToggleSwitch
+                checked={showDynamicMesh}
+                onChange={onToggleDynamicMesh}
+                label="Dynamic Mesh Background in Lyrics"
+                description="Animated gradient mesh behind lyrics view"
+              />
+            </div>
+            <div className="rounded-lg border border-line bg-[#1C1C1E] p-3">
+              <ToggleSwitch
+                checked={showCodecBadges}
+                onChange={onToggleCodecBadges}
+                label="Show Audio Codec Badges in Lists"
+                description="Display FLAC/MP3/etc. tags in track rows"
+              />
+            </div>
+            <div className="rounded-lg border border-line bg-[#1C1C1E] p-3">
+              <ToggleSwitch
+                checked={enableMediaKeys}
+                onChange={onToggleMediaKeys}
+                label="System Media Keys"
+                description="Use keyboard media keys for playback control"
+              />
+            </div>
+            <div className="rounded-lg border border-line bg-[#1C1C1E] p-3">
+              <ToggleSwitch
+                checked={enableScrobbling}
+                onChange={onToggleScrobbling}
+                label="Last.fm Scrobbling"
+                description="Send played tracks to Last.fm (requires login)"
+              />
+            </div>
           </div>
         </SettingsCard>
 

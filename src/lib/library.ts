@@ -33,6 +33,10 @@ export interface PersistedState {
   autoplay?: boolean | null;
   outputDevice?: string | null;
   useAlbumGain?: boolean | null;
+  showDynamicMesh?: boolean | null;
+  showCodecBadges?: boolean | null;
+  enableMediaKeys?: boolean | null;
+  enableScrobbling?: boolean | null;
   shortcuts?: Partial<Shortcuts> | null;
 }
 

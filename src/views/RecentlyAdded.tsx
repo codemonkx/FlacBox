@@ -1,12 +1,52 @@
+import { memo, useMemo } from "react";
 import type { Album, Track } from "../types";
 import { AlbumArt } from "../components/AlbumArt";
 import { Equalizer } from "../components/Equalizer";
 import { cx } from "../lib/cx";
+import { formatCodecBadge } from "../lib/library";
 
-export function RecentlyAdded({
+const RecentAlbumCard = memo(function RecentAlbumCard({
+  album,
+  showCodecBadges,
+  onOpenAlbum,
+}: {
+  album: Album;
+  showCodecBadges: boolean;
+  onOpenAlbum: (albumId: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenAlbum(album.id)}
+      className="group flex flex-col gap-2 text-left"
+      style={{ contain: "content" }}
+    >
+      <AlbumArt
+        variant={album.art}
+        coverFile={album.coverFile ?? null}
+        album={album.title}
+        loading="eager"
+        decoding="sync"
+        className="aspect-square rounded-md"
+      />
+      <span className="w-full truncate text-xs font-medium text-ink">{album.title}</span>
+      <span className="flex h-4 items-center gap-1.5">
+        <span className="truncate text-[11px] text-white/60">{album.artist}</span>
+        {showCodecBadges ? (
+          <span className="shrink-0 rounded bg-white/[0.07] px-1 py-px text-[10px] text-codec">
+            {formatCodecBadge(album.codec)}
+          </span>
+        ) : null}
+      </span>
+    </button>
+  );
+});
+
+export const RecentlyAdded = memo(function RecentlyAdded({
   tracks,
   albums,
   currentTrackId,
+  showCodecBadges = true,
   onImport,
   importing,
   onPlayTrack,
@@ -15,16 +55,20 @@ export function RecentlyAdded({
   tracks: Track[];
   albums: Album[];
   currentTrackId: string | null;
+  showCodecBadges?: boolean;
   onImport: () => void;
   importing: boolean;
   onPlayTrack: (track: Track) => void;
   onOpenAlbum: (albumId: string) => void;
 }) {
-  const recent = tracks.slice(0, 12);
+  const recent = useMemo(() => tracks.slice(0, 12), [tracks]);
 
   return (
-    <div className="flex flex-col gap-6 px-8 pb-7 pt-6">
-      <div className="flex h-8 items-center justify-between">
+    <div
+      className="flex flex-col gap-6 overflow-y-auto px-8 pb-7 pt-6 scrollbar-slim"
+      style={{ height: "calc(100vh - 72px)", contain: "strict" }}
+    >
+      <div className="flex h-8 shrink-0 items-center justify-between">
         <h1 className="text-page text-ink">Recently Added</h1>
         <div className="flex items-center gap-2">
           <button
@@ -46,12 +90,12 @@ export function RecentlyAdded({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col gap-1 rounded-card border border-line bg-glass-soft px-4 py-3 backdrop-blur-[16px]">
+      <div className="grid shrink-0 grid-cols-2 gap-4">
+        <div className="flex flex-col gap-1 rounded-card border border-line bg-glass-soft px-4 py-3">
           <span className="text-meta font-medium text-ink-dim">LOCAL TRACKS</span>
           <span className="text-app text-ink">{tracks.length} files</span>
         </div>
-        <div className="flex flex-col gap-1 rounded-card border border-line bg-glass-soft px-4 py-3 backdrop-blur-[16px]">
+        <div className="flex flex-col gap-1 rounded-card border border-line bg-glass-soft px-4 py-3">
           <span className="text-meta font-medium text-ink-dim">LOCAL ALBUMS</span>
           <span className="text-app text-ink">{albums.length} albums</span>
         </div>
@@ -75,34 +119,21 @@ export function RecentlyAdded({
         </div>
       ) : (
         <>
-          <section className="flex flex-col gap-6">
+          <section className="flex flex-col gap-4">
             <h2 className="text-section text-ink-soft">Albums</h2>
-            <div className="grid grid-cols-3 gap-5 lg:grid-cols-6">
+            <div className="grid grid-cols-3 gap-3.5 pb-4 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-10">
               {albums.map((album) => (
-                <button
+                <RecentAlbumCard
                   key={album.id}
-                  type="button"
-                  onClick={() => onOpenAlbum(album.id)}
-                  className="group flex flex-col gap-2 text-left"
-                >
-                  <AlbumArt
-                    variant={album.art}
-                    coverDataUrl={album.coverDataUrl}
-                    className="aspect-[86/84] rounded-card border border-line-strong shadow-card transition group-hover:brightness-110"
-                  />
-                  <span className="h-[15px] w-full truncate text-row text-ink">{album.title}</span>
-                  <span className="flex h-4 items-center gap-1.5">
-                    <span className="truncate text-meta text-ink-dim">{album.artist}</span>
-                    <span className="h-4 shrink-0 rounded bg-white/[0.07] px-[5px] py-px text-tiny text-codec">
-                      {album.codec.split(" ").slice(0, 2).join(" ")}
-                    </span>
-                  </span>
-                </button>
+                  album={album}
+                  showCodecBadges={showCodecBadges}
+                  onOpenAlbum={onOpenAlbum}
+                />
               ))}
             </div>
           </section>
 
-          <section className="flex flex-col gap-2">
+          <section className="flex flex-col gap-2 pb-12">
             <h2 className="text-section text-ink-soft">Recently Imported</h2>
             <div className="flex flex-col gap-2">
               {recent.map((track, index) => {
@@ -155,4 +186,4 @@ export function RecentlyAdded({
       )}
     </div>
   );
-}
+});

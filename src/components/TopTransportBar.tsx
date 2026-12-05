@@ -1,11 +1,14 @@
-import { ListMusic, MessageSquare, Pause, Play, Repeat2, Shuffle, Volume2 } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
-import type { Track } from "../types";
+import { ListMusic, MessageSquare, Pause, Play, Repeat2, Shuffle, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
+import type { AudioSnapshot, Track } from "../types";
 import { AlbumArt } from "./AlbumArt";
 import { Equalizer } from "./Equalizer";
 import { WindowControls } from "./WindowControls";
 import { cx } from "../lib/cx";
-import { formatDuration } from "../lib/library";
+import { formatCodecBadge, formatDuration } from "../lib/library";
+import { audioSnapshot } from "../lib/audio";
+import { usePlaybackProgress } from "../lib/playbackProgress";
+import { isTauri } from "../lib/window";
 
 type RepeatMode = "off" | "all" | "one";
 
@@ -45,42 +48,78 @@ export function TopTransportBar({
   onTogglePlay,
   onPrev,
   onNext,
-  positionMs,
   durationMs,
   onSeek,
   volume,
   onVolumeChange,
   queueOpen,
   onToggleQueue,
+  lyricsActive,
+  onToggleLyrics,
   shuffle,
   onToggleShuffle,
   repeat,
   onCycleRepeat,
+  onSnapshot,
+  onTrackEnded,
 }: {
   current: Track | null;
   playing: boolean;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
-  positionMs: number;
   durationMs: number;
   onSeek: (ms: number) => void;
   volume: number;
   onVolumeChange: (volume: number) => void;
   queueOpen: boolean;
   onToggleQueue: () => void;
+  lyricsActive: boolean;
+  onToggleLyrics: () => void;
   shuffle: boolean;
   onToggleShuffle: () => void;
   repeat: RepeatMode;
   onCycleRepeat: () => void;
+  onSnapshot: (snap: AudioSnapshot | null) => void;
+  onTrackEnded: (snap: AudioSnapshot) => void;
 }) {
-  const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
-  const remaining = Math.max(0, durationMs - positionMs);
+  const { positionMs, durationMs: liveDurationMs, playing: livePlaying } = usePlaybackProgress();
+  const effectiveDurationMs = liveDurationMs || durationMs;
+  const effectivePlaying = livePlaying || playing;
+
+  // Poll the audio engine whenever a track is active so async open() transitions
+  // from playing:false -> playing:true and live positionMs always sync to UI.
+  useEffect(() => {
+    if (!isTauri || !current) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const snap = await audioSnapshot();
+        if (cancelled) return;
+        onSnapshot(snap);
+        if (snap.ended && snap.path) {
+          onTrackEnded(snap);
+        }
+      } catch {
+        // ignore polling errors
+      }
+    };
+    const id = window.setInterval(() => {
+      void poll();
+    }, 500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [current, onSnapshot, onTrackEnded]);
+
+  const progress = effectiveDurationMs > 0 ? Math.min(1, positionMs / effectiveDurationMs) : 0;
+  const remaining = Math.max(0, effectiveDurationMs - positionMs);
 
   return (
     <header
       data-tauri-drag-region
-      className="relative z-20 flex h-16 shrink-0 select-none items-center justify-between gap-4 border-b border-line bg-bar/80 px-6 py-2 backdrop-blur-[24px]"
+      className="relative z-20 flex h-16 shrink-0 select-none items-center justify-between gap-4 border-b border-line bg-bar px-6 py-2"
     >
       <div className="flex shrink-0 items-center gap-2">
         <IconButton label="Shuffle" active={shuffle} onClick={onToggleShuffle}>
@@ -91,12 +130,7 @@ export function TopTransportBar({
           />
         </IconButton>
         <IconButton label="Previous" size="md" onClick={onPrev}>
-          <Play
-            size={12}
-            fill="currentColor"
-            strokeWidth={0}
-            className="rotate-180 text-ink-muted"
-          />
+          <SkipBack size={13} fill="currentColor" strokeWidth={0} className="text-ink-muted" />
         </IconButton>
         <button
           type="button"
@@ -112,7 +146,7 @@ export function TopTransportBar({
           )}
         </button>
         <IconButton label="Next" size="md" onClick={onNext}>
-          <Play size={12} fill="currentColor" strokeWidth={0} className="text-ink-muted" />
+          <SkipForward size={13} fill="currentColor" strokeWidth={0} className="text-ink-muted" />
         </IconButton>
         <IconButton
           label={repeat === "one" ? "Repeat one" : repeat === "all" ? "Repeat all" : "Repeat off"}
@@ -134,11 +168,12 @@ export function TopTransportBar({
         </IconButton>
       </div>
 
-      <div className="flex h-12 min-w-0 w-[480px] shrink items-center gap-3 rounded-lg border border-line-strong bg-white/[0.059] py-1 pl-2 pr-3 backdrop-blur-[20px]">
+      <div className="flex h-12 min-w-0 w-[480px] shrink items-center gap-3 rounded-lg border border-line-strong bg-[#2b2b2f]/95 py-1 pl-2 pr-3">
         {current ? (
           <AlbumArt
             variant={current.art}
-            coverDataUrl={current.coverDataUrl}
+            coverFile={current.coverFile ?? null}
+            album={current.album}
             className="h-9 w-9 shrink-0 rounded"
           />
         ) : (
@@ -149,7 +184,7 @@ export function TopTransportBar({
             <span className="truncate text-body-strong text-ink">
               {current?.title ?? "No track selected"}
             </span>
-            {current ? <Equalizer className="shrink-0" animated={playing} /> : null}
+            {current ? <Equalizer className="shrink-0" animated={effectivePlaying} /> : null}
             <span className="hidden min-w-0 truncate text-meta text-ink-dim xl:inline">
               {current
                 ? `${current.artist} — ${current.album}`
@@ -157,25 +192,30 @@ export function TopTransportBar({
             </span>
             {current ? (
               <span className="ml-auto hidden h-3.5 shrink-0 items-center rounded bg-badge px-1 text-[12px] font-medium leading-[14px] text-codec xl:flex">
-                {current.codec}
+                {formatCodecBadge(current.codec)}
               </span>
             ) : null}
           </div>
           <div className="flex h-3.5 items-center gap-2">
             <span className="w-8 text-time text-ink-faint">{formatDuration(positionMs)}</span>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(durationMs, 0)}
-              value={Math.min(positionMs, durationMs || 0)}
-              aria-label="Seek"
-              disabled={!current || durationMs <= 0}
-              onChange={(event) => onSeek(Number(event.target.value))}
-              className="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-track accent-accent-progress disabled:cursor-default disabled:opacity-50"
-              style={{
-                background: `linear-gradient(to right, #fa2d48 0 ${progress * 100}%, #3a3a3e ${progress * 100}% 100%)`,
-              }}
-            />
+            <div className="group relative flex h-3.5 flex-1 items-center">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15 transition-[height] duration-150 group-hover:h-2.5">
+                <div
+                  className="h-full rounded-full bg-white"
+                  style={{ width: `${progress * 100}%` }}
+                />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(effectiveDurationMs, 0)}
+                value={Math.min(positionMs, effectiveDurationMs || 0)}
+                aria-label="Seek"
+                disabled={!current || effectiveDurationMs <= 0}
+                onChange={(event) => onSeek(Number(event.target.value))}
+                className="clean-pill-slider absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+              />
+            </div>
             <span className="w-10 text-right text-time text-ink-faint">
               -{formatDuration(remaining)}
             </span>
@@ -186,26 +226,43 @@ export function TopTransportBar({
       <div className="flex shrink-0 items-center gap-3">
         <div className="hidden items-center gap-2 xl:flex">
           <Volume2 size={13} strokeWidth={1.5} className="text-ink-dim" />
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(volume * 100)}
-            aria-label="Volume"
-            onChange={(event) => onVolumeChange(Number(event.target.value) / 100)}
-            className="volume-range"
-            style={{ "--volume": `${Math.round(volume * 100)}%` } as CSSProperties}
-          />
+          <div className="group relative flex h-4 w-20 items-center">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15 transition-[height] duration-150 group-hover:h-2.5">
+              <div
+                className="h-full rounded-full bg-white"
+                style={{ width: `${Math.round(volume * 100)}%` }}
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(volume * 100)}
+              aria-label="Volume"
+              onChange={(event) => onVolumeChange(Number(event.target.value) / 100)}
+              className="clean-pill-slider absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            />
+          </div>
         </div>
 
         <button
           type="button"
-          aria-label="Lyrics (not available)"
-          title="Lyrics not available in local-only mode"
-          disabled
-          className="grid h-8 w-8 place-items-center rounded-lg opacity-40 cursor-default"
+          aria-label="Lyrics"
+          title="Lyrics"
+          aria-pressed={lyricsActive}
+          onClick={onToggleLyrics}
+          className={cx(
+            "grid h-8 w-8 place-items-center rounded-lg border transition-colors",
+            lyricsActive
+              ? "border-accent/50 bg-accent/20 text-accent-bright"
+              : "border-transparent hover:bg-white/[0.06]",
+          )}
         >
-          <MessageSquare size={12} strokeWidth={1.5} fill="#D9D9D9" className="text-[#A1A1AA]" />
+          <MessageSquare
+            size={12}
+            strokeWidth={1.5}
+            className={lyricsActive ? "text-accent-bright" : "text-[#A1A1AA]"}
+          />
         </button>
 
         <button

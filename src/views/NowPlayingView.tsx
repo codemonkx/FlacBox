@@ -1,18 +1,18 @@
 import type { Track } from "../types";
 import { AlbumArt } from "../components/AlbumArt";
 import { formatDuration } from "../lib/library";
+import { usePlaybackProgress } from "../lib/playbackProgress";
 
 export function NowPlayingView({
   current,
   playing,
-  positionMs,
   durationMs,
 }: {
   current: Track | null;
   playing: boolean;
-  positionMs: number;
   durationMs: number;
 }) {
+  const { positionMs } = usePlaybackProgress();
   if (!current) {
     return (
       <div className="flex h-full min-h-[560px] items-center justify-center px-8">
@@ -27,7 +27,8 @@ export function NowPlayingView({
     <div className="flex min-h-full flex-col items-center justify-center gap-6 px-8 py-10">
       <AlbumArt
         variant={current.art}
-        coverDataUrl={current.coverDataUrl}
+        coverFile={current.coverFile ?? null}
+        album={current.album}
         className="h-[280px] w-[280px] rounded-shell border border-line-strong shadow-hero"
       />
       <div className="flex max-w-xl flex-col items-center gap-2 text-center">

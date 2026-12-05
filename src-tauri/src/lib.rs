@@ -2,15 +2,59 @@ mod audio;
 mod library;
 mod tray;
 mod mpris;
+pub mod symphonia_source;
 
 use audio::{AudioEngine, AudioSnapshot};
 use library::{
-    cache_stats, clear_cache, load_state, prune_cache, save_state, scan_paths, CacheStats,
-    PersistedState, ScanResult,
+    cache_stats, clear_cache, incremental_sync, load_library, load_state, prune_cache, save_state, scan_audio_folder, scan_library as lib_scan_library, scan_paths_summary, CacheStats,
+    IncrementalSyncResult, LibraryData, PersistedState, ScanSummary,
 };
 use tauri::{Emitter, Manager};
 use tray::setup_tray;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState, Shortcut};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+/// Media keys are the only shortcuts registered with the OS. Everything else
+/// stays an in-window shortcut so FlacBox never steals keys from other apps.
+const MEDIA_SHORTCUTS: [&str; 3] = ["MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious"];
+
+fn media_shortcut_action(shortcut: &Shortcut) -> Option<&'static str> {
+    match shortcut.to_string().as_str() {
+        "MediaPlayPause" => Some("togglePlay"),
+        "MediaTrackNext" => Some("next"),
+        "MediaTrackPrevious" => Some("prev"),
+        _ => None,
+    }
+}
+
+/// Register (or refresh) the media keys with the OS. The handler is attached
+/// here rather than in `setup`, and `unregister_all` is never used: that call
+/// also cleared the handler bookkeeping and left the UI without events.
+fn register_media_shortcuts(app: &tauri::AppHandle) -> Result<(), String> {
+    let manager = app.global_shortcut();
+    // Drop only the keys we own before re-registering so this is idempotent.
+    let owned: Vec<Shortcut> = MEDIA_SHORTCUTS
+        .iter()
+        .filter_map(|binding| binding.parse::<Shortcut>().ok())
+        .collect();
+    let _ = manager.unregister_multiple(owned);
+
+    for binding in MEDIA_SHORTCUTS {
+        let shortcut = binding
+            .parse::<Shortcut>()
+            .map_err(|e| format!("Invalid media shortcut '{binding}': {e}"))?;
+        let target = app.clone();
+        manager
+            .on_shortcut(shortcut, move |_app, shortcut, event| {
+                if event.state == ShortcutState::Pressed {
+                    if let Some(action) = media_shortcut_action(shortcut) {
+                        let _ = target.emit("global-shortcut", action);
+                    }
+                }
+            })
+            .map_err(|e| format!("Failed to register media shortcut '{binding}': {e}"))?;
+    }
+    Ok(())
+}
 
 struct AppState {
     audio: AudioEngine,
@@ -73,65 +117,141 @@ fn audio_set_replay_gain_mode(
 }
 
 #[tauri::command]
-fn library_scan(app: tauri::AppHandle, paths: Vec<String>) -> ScanResult {
-    scan_paths(&app, paths)
+async fn library_scan(app: tauri::AppHandle, paths: Vec<String>) -> Result<ScanSummary, String> {
+    let paths_len = paths.len();
+    let result = tauri::async_runtime::spawn_blocking(move || scan_paths_summary(&app, paths))
+        .await
+        .map_err(|e| e.to_string())?;
+    eprintln!(
+        "[library_scan] paths={}, imported={}, skipped={}, duplicates={}",
+        paths_len,
+        result.imported,
+        result.skipped.len(),
+        result.duplicates.len()
+    );
+    Ok(result)
 }
 
 #[tauri::command]
-fn library_cache_stats(app: tauri::AppHandle) -> CacheStats {
-    cache_stats(&app)
-}
-
-#[tauri::command]
-fn library_clear_cache(app: tauri::AppHandle) -> Result<(), String> {
-    clear_cache(&app)
-}
-
-#[tauri::command]
-fn library_prune_cache(app: tauri::AppHandle, keep_paths: Vec<String>) -> Result<(), String> {
-    prune_cache(&app, keep_paths)
-}
-
-#[tauri::command]
-fn library_load_state(app: tauri::AppHandle) -> PersistedState {
-    load_state(&app)
-}
-
-#[tauri::command]
-fn library_save_state(app: tauri::AppHandle, state: PersistedState) -> Result<(), String> {
-    save_state(&app, &state)
-}
-
-#[tauri::command]
-fn register_global_shortcuts(
-    shortcuts: std::collections::HashMap<String, String>,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
-    let manager = app.global_shortcut();
-    // First unregister all existing shortcuts
-    manager.unregister_all().map_err(|e| e.to_string())?;
-    
-    for (_action, binding) in shortcuts {
-        if binding.trim().is_empty() {
-            continue;
-        }
-        // Parse the shortcut string into a Shortcut
-        let shortcut = binding
-            .parse::<Shortcut>()
-            .map_err(|e| format!("Invalid shortcut '{}': {}", binding, e))?;
-        
-        // Register the shortcut
-        manager
-            .register(shortcut)
-            .map_err(|e| format!("Failed to register global shortcut '{}': {}", binding, e))?;
+async fn scan_library(app: tauri::AppHandle, paths: Vec<String>) -> Result<ScanSummary, String> {
+    let paths_len = paths.len();
+    let result = lib_scan_library(app, paths).await;
+    if let Err(ref e) = result {
+        eprintln!("[scan_library] ERROR: {}", e);
+    } else if let Ok(ref r) = result {
+        eprintln!("[scan_library] OK: paths={}, imported={}, skipped={}, duplicates={}", paths_len, r.imported, r.skipped.len(), r.duplicates.len());
     }
-    Ok(())
+    result
+}
+
+#[tauri::command]
+async fn library_scan_audio_folder(path: String) -> Result<Vec<String>, String> {
+    scan_audio_folder(path).await
+}
+
+#[tauri::command]
+async fn library_cache_stats(app: tauri::AppHandle) -> Result<CacheStats, String> {
+    tauri::async_runtime::spawn_blocking(move || cache_stats(&app))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn library_clear_cache(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || clear_cache(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn library_prune_cache(
+    app: tauri::AppHandle,
+    keep_paths: Vec<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || prune_cache(&app, keep_paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn library_load_state(app: tauri::AppHandle) -> PersistedState {
+    tauri::async_runtime::spawn_blocking(move || load_state(&app))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn library_save_state(
+    app: tauri::AppHandle,
+    state: PersistedState,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_state(&app, &state))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn extract_album_cover(
+    app: tauri::AppHandle,
+    album: String,
+    high_res: Option<bool>,
+) -> Result<Option<String>, String> {
+    let high_res = high_res.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        library::extract_album_cover(&app, &album, high_res)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn library_load_library(app: tauri::AppHandle) -> Result<LibraryData, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || load_library(&app))
+        .await
+        .map_err(|e| e.to_string())?;
+    match &result {
+        Err(e) => eprintln!("[library_load_library] ERROR: {}", e),
+        Ok(d) => eprintln!(
+            "[library_load_library] OK: {} tracks, {} watched folders",
+            d.tracks.len(),
+            d.watched_folders.len()
+        ),
+    }
+    result
+}
+
+#[tauri::command]
+async fn library_incremental_sync(
+    app: tauri::AppHandle,
+) -> Result<IncrementalSyncResult, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || incremental_sync(&app))
+        .await
+        .map_err(|e| e.to_string())?;
+    match &result {
+        Err(e) => eprintln!("[library_incremental_sync] ERROR: {}", e),
+        Ok(r) => eprintln!(
+            "[library_incremental_sync] OK: {} new tracks, {} removed",
+            r.new_tracks.len(),
+            r.removed_paths.len()
+        ),
+    }
+    result
+}
+
+#[tauri::command]
+fn register_global_shortcuts(app: tauri::AppHandle) -> Result<(), String> {
+    register_media_shortcuts(&app)
 }
 
 #[tauri::command]
 fn unregister_global_shortcuts(app: tauri::AppHandle) -> Result<(), String> {
-    let manager = app.global_shortcut();
-    manager.unregister_all().map_err(|e| e.to_string())
+    let owned: Vec<Shortcut> = MEDIA_SHORTCUTS
+        .iter()
+        .filter_map(|binding| binding.parse::<Shortcut>().ok())
+        .collect();
+    app.global_shortcut()
+        .unregister_multiple(owned)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -158,33 +278,36 @@ pub fn run() {
             audio_set_device,
             audio_set_replay_gain_mode,
             library_scan,
+            scan_library,
+            library_scan_audio_folder,
             library_cache_stats,
             library_clear_cache,
             library_prune_cache,
             library_load_state,
             library_save_state,
+            library_load_library,
+            library_incremental_sync,
+            extract_album_cover,
             register_global_shortcuts,
             unregister_global_shortcuts
         ])
         .setup(|app| {
             setup_tray(app.handle())?;
-            
-            // Register a catch-all handler for all global shortcuts
-            // We'll register a handler for each shortcut that gets registered via the command
-            // For now, set up a generic handler using the on_shortcuts method
-            let app_handle = app.handle().clone();
-            let _ = app.global_shortcut().on_shortcuts(
-                vec!["Space", "MediaPlayPause", "MediaNextTrack", "MediaPreviousTrack", 
-                     "MediaStop", "VolumeUp", "VolumeDown", "VolumeMute"],
-                move |app, shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let _ = app_handle.emit("global-shortcut", shortcut.to_string());
-                    }
-                },
-            );
-            
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            // Global media keys are registered/unregistered from the frontend
+            // when the user toggles the setting. In-app shortcuts (Space, N, P,
+            // arrows) are handled by a window keydown listener instead, so this
+            // process never captures keys other applications rely on.
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running FlacBox");
+        .build(tauri::generate_context!())
+        .expect("error while building FlacBox")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                library::checkpoint_and_close_db();
+            }
+        });
 }

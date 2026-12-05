@@ -68,11 +68,14 @@ export async function audioSetReplayGainMode(useAlbum: boolean): Promise<AudioSn
   return invoke<AudioSnapshot>("audio_set_replay_gain_mode", { useAlbum });
 }
 
-export async function registerGlobalShortcuts(
-  shortcuts: Record<string, string>,
-): Promise<void> {
+/**
+ * Register the OS-level media keys (play/pause, next, previous) only.
+ * Everything else is handled inside the window, so we never hijack keys
+ * such as Space or the arrow keys from other applications.
+ */
+export async function registerGlobalShortcuts(): Promise<void> {
   if (!isTauri) return;
-  await invoke("register_global_shortcuts", { shortcuts });
+  await invoke("register_global_shortcuts");
 }
 
 export async function unregisterGlobalShortcuts(): Promise<void> {

@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { X, Music, Album, Users } from "lucide-react";
 import { cx } from "../lib/cx";
 import { AlbumArt } from "../components/AlbumArt";
-import type { Track, Album as AlbumType } from "../types";
+import type { Track } from "../types";
+import { buildAlbums, formatCodecBadge } from "../lib/library";
 
 interface SearchResultsViewProps {
   query: string;
@@ -10,24 +11,6 @@ interface SearchResultsViewProps {
   onClear: () => void;
   onPlayTrack: (track: Track) => void;
   onOpenAlbum: (albumId: string) => void;
-}
-
-function groupByAlbum(tracks: Track[]): AlbumType[] {
-  const map = new Map<string, AlbumType>();
-  for (const t of tracks) {
-    const key = `${t.album}__${t.artist}`;
-    if (!map.has(key)) {
-      map.set(key, {
-        id: key,
-        title: t.album,
-        artist: t.artist,
-        codec: t.codec,
-        art: t.art,
-        coverDataUrl: t.coverDataUrl,
-      });
-    }
-  }
-  return [...map.values()];
 }
 
 function groupByArtist(tracks: Track[]): Array<{ artist: string; count: number; tracks: Track[] }> {
@@ -51,7 +34,7 @@ export function SearchResultsView({
   const [activeTab, setActiveTab] = useState<"top" | "songs" | "albums" | "artists">("top");
 
   const topResult = tracks[0] ?? null;
-  const albums = useMemo(() => groupByAlbum(tracks), [tracks]);
+  const albums = useMemo(() => buildAlbums(tracks), [tracks]);
   const artists = useMemo(() => groupByArtist(tracks), [tracks]);
 
   return (
@@ -97,7 +80,8 @@ export function SearchResultsView({
               <div className="flex h-72 gap-4 rounded-[12px] border border-line bg-white/[0.03] p-4">
                 <AlbumArt
                   variant={topResult.art}
-                  coverDataUrl={topResult.coverDataUrl}
+                  coverFile={topResult.coverFile ?? null}
+                  album={topResult.album}
                   className="h-full w-[128px] flex-shrink-0 rounded-[10px] border border-line-strong"
                 />
                 <div className="flex flex-1 flex-col justify-center gap-2 min-w-0">
@@ -105,8 +89,8 @@ export function SearchResultsView({
                   <p className="truncate text-body text-ink-dim">{topResult.artist}</p>
                   <p className="truncate text-meta text-ink-faint">{topResult.album}</p>
                   <div className="flex items-center gap-3 mt-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded bg-white/[0.07] px-2 text-micro font-medium text-codec">
-                      {topResult.codec.split(" ")[0]}
+                    <span className="flex h-5 items-center justify-center rounded bg-white/[0.07] px-2 text-micro font-medium text-codec">
+                      {formatCodecBadge(topResult.codec)}
                     </span>
                     <span className="text-meta text-ink-faint">{topResult.duration}</span>
                   </div>
@@ -133,7 +117,8 @@ export function SearchResultsView({
                   >
                     <AlbumArt
                       variant={track.art}
-                      coverDataUrl={track.coverDataUrl}
+                      coverFile={track.coverFile ?? null}
+                      album={track.album}
                       className="h-10 w-10 flex-shrink-0 rounded-md border border-line-strong"
                     />
                     <div className="flex-1 min-w-0">
@@ -162,7 +147,8 @@ export function SearchResultsView({
                 >
                   <AlbumArt
                     variant={track.art}
-                    coverDataUrl={track.coverDataUrl}
+                    coverFile={track.coverFile ?? null}
+                    album={track.album}
                     className="h-10 w-10 flex-shrink-0 rounded-md border border-line-strong"
                   />
                   <div className="flex-1 min-w-0">
@@ -190,7 +176,8 @@ export function SearchResultsView({
                 >
                   <AlbumArt
                     variant={album.art}
-                    coverDataUrl={album.coverDataUrl}
+                    coverFile={album.coverFile ?? null}
+                    album={album.title}
                     className="aspect-square w-full rounded-[8px] border border-line-strong"
                   />
                   <div>
@@ -212,6 +199,7 @@ export function SearchResultsView({
               {artists.map((artist) => (
                 <div
                   key={artist.artist}
+                  onClick={() => artist.tracks[0] && onPlayTrack(artist.tracks[0])}
                   className="flex items-center gap-3 rounded-lg border border-line bg-white/[0.03] px-4 py-3 hover:bg-white/[0.07] transition-colors cursor-pointer"
                 >
                   <div className="flex h-12 w-12 items-center justify-center rounded-[10px] bg-white/[0.04]">

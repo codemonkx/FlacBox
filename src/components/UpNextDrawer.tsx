@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { DragEvent } from "react";
 import { GripVertical, X } from "lucide-react";
 import type { Track } from "../types";
 import { AlbumArt } from "./AlbumArt";
 import { Equalizer } from "./Equalizer";
 import { cx } from "../lib/cx";
+import { formatCodecBadge } from "../lib/library";
 
-function QueueRow({
+const QueueRow = memo(function QueueRow({
   track,
   index,
   muted,
@@ -90,7 +91,9 @@ function QueueRow({
       ) : null}
       <AlbumArt
         variant={track.art}
-        coverDataUrl={track.coverDataUrl}
+        coverFile={track.coverFile ?? null}
+        album={track.album}
+        loading="eager"
         className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -113,9 +116,9 @@ function QueueRow({
       <span className="sr-only">Queue position {index + 1}</span>
     </div>
   );
-}
+});
 
-export function UpNextDrawer({
+export const UpNextDrawer = memo(function UpNextDrawer({
   open,
   onClose,
   current,
@@ -140,6 +143,19 @@ export function UpNextDrawer({
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
+  const [hidden, setHidden] = useState(!open);
+
+  const visibleQueue = useMemo(() => queue, [queue]);
+  const visibleHistory = useMemo(() => history.slice(0, 15), [history]);
+
+  useEffect(() => {
+    if (open) {
+      setHidden(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setHidden(true), 250);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -156,7 +172,7 @@ export function UpNextDrawer({
         aria-hidden="true"
         onClick={onClose}
         className={cx(
-          "absolute inset-x-0 bottom-0 top-16 z-30 transition-opacity duration-300",
+          "fixed inset-0 z-[55] transition-opacity duration-200",
           open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
         )}
       />
@@ -165,11 +181,23 @@ export function UpNextDrawer({
         aria-label="Up next queue"
         aria-hidden={!open}
         className={cx(
-          "absolute bottom-0 right-0 top-16 z-40 flex w-80 flex-col gap-4 overflow-y-auto border-l border-line bg-[rgba(28,28,30,0.88)] px-4 py-5 shadow-drawer backdrop-blur-[32px] transition-transform duration-300 ease-out scrollbar-slim",
-          open ? "translate-x-0" : "translate-x-full",
+          "fixed right-3 top-14 z-[60] flex max-h-[calc(100vh-5rem)] w-[340px] flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#16161b]/98 shadow-2xl",
+          !open && "pointer-events-none",
+          !open && hidden && "invisible",
         )}
+        style={{
+          transform: open
+            ? "translate3d(0, 0, 0) scale(1)"
+            : "translate3d(0, -10px, 0) scale(0.97)",
+          transformOrigin: "top right",
+          opacity: open ? 1 : 0,
+          transition:
+            "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease",
+          willChange: "transform, opacity",
+          contain: "layout paint",
+        }}
       >
-        <div className="flex flex-col gap-3">
+        <div className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-3">
           <div className="flex h-6 items-center justify-between">
             <h2 className="text-section font-bold text-ink">Up Next</h2>
             <button
@@ -216,11 +244,14 @@ export function UpNextDrawer({
           </button>
         </div>
 
-        {current ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4 scrollbar-slim">
+          {current ? (
           <div className="flex h-[58px] items-center gap-2.5 rounded-card border border-line-strong bg-glass px-3 py-2.5">
             <AlbumArt
               variant={current.art}
-              coverDataUrl={current.coverDataUrl}
+              coverFile={current.coverFile ?? null}
+              album={current.album}
+              loading="eager"
               className="h-9 w-9 shrink-0 rounded-md border border-line-strong"
             />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -229,7 +260,7 @@ export function UpNextDrawer({
             </div>
             <Equalizer className="h-3 shrink-0" />
             <span className="flex h-4 shrink-0 items-center rounded bg-white/[0.07] px-[5px] text-[10px] font-medium leading-3 text-codec">
-              {current.codec.split(" ").slice(0, 2).join(" ")}
+              {formatCodecBadge(current.codec)}
             </span>
           </div>
         ) : null}
@@ -237,16 +268,16 @@ export function UpNextDrawer({
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between">
             <span className="text-micro text-ink-faint">PLAYING NEXT</span>
-            {queue.length > 1 ? (
+            {visibleQueue.length > 1 ? (
               <span className="text-micro text-ink-faint/70">Drag to reorder (Alt+↑/↓)</span>
             ) : null}
           </div>
-          {queue.length === 0 ? (
+          {visibleQueue.length === 0 ? (
             <p className="px-2 py-3 text-meta text-ink-faint">
               Nothing queued. Import tracks or pick a track to keep the music going.
             </p>
           ) : (
-            queue.map((track, index) => (
+            visibleQueue.map((track, index) => (
               <QueueRow
                 key={`${track.id}-${index}`}
                 track={track}
@@ -279,17 +310,18 @@ export function UpNextDrawer({
 
         <div className="h-px w-full bg-line" />
 
-        <div className="flex flex-col gap-1 opacity-50">
-          <span className="text-micro text-ink-faint">HISTORY</span>
-          {history.length === 0 ? (
-            <p className="px-2 py-2 text-meta text-ink-faint">No playback history yet.</p>
-          ) : (
-            history.map((track, index) => (
-              <QueueRow key={`${track.id}-${index}`} track={track} index={index} muted />
-            ))
-          )}
+          <div className="flex flex-col gap-1 opacity-50">
+            <span className="text-micro text-ink-faint">HISTORY</span>
+            {visibleHistory.length === 0 ? (
+              <p className="px-2 py-2 text-meta text-ink-faint">No playback history yet.</p>
+            ) : (
+              visibleHistory.map((track, index) => (
+                <QueueRow key={`${track.id}-${index}`} track={track} index={index} muted />
+              ))
+            )}
+          </div>
         </div>
       </aside>
     </>
   );
-}
+});

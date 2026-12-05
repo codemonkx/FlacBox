@@ -1,21 +1,18 @@
 import { FolderPlus, Music, Loader2 } from "lucide-react";
 import { cx } from "../lib/cx";
+import type { ScanProgress } from "../lib/library";
 
 interface WelcomeViewProps {
   onImport: () => void;
   importing: boolean;
-  scanProgress?: {
-    current: number;
-    total: number;
-    currentFile?: string;
-  } | null;
+  scanProgress: ScanProgress | null;
 }
 
 export function WelcomeView({ onImport, importing, scanProgress }: WelcomeViewProps) {
   const supportedFormats = ["FLAC", "WAV", "MP3", "M4A", "AAC", "OGG", "OPUS", "ALAC", "AIFF"];
 
   if (scanProgress) {
-    const pct = scanProgress.total > 0 ? (scanProgress.current / scanProgress.total) * 100 : 0;
+    const pct = scanProgress.total > 0 ? (scanProgress.scanned / scanProgress.total) * 100 : 0;
     return (
       <div className="flex min-h-0 flex-col items-center justify-center gap-6 px-8">
         <div className="flex flex-col items-center gap-4 w-full max-w-md">
@@ -25,7 +22,7 @@ export function WelcomeView({ onImport, importing, scanProgress }: WelcomeViewPr
           <div className="text-center">
             <h2 className="text-title text-ink">Scanning Library</h2>
             <p className="mt-1 text-body text-ink-dim">
-              {scanProgress.current} / {scanProgress.total} files
+              {scanProgress.scanned} / {scanProgress.total} files
             </p>
           </div>
           <div className="w-full rounded-[14px] bg-[#1C1C1E] p-4 border border-line">
@@ -39,8 +36,8 @@ export function WelcomeView({ onImport, importing, scanProgress }: WelcomeViewPr
                 style={{ width: `${pct}%` }}
               />
             </div>
-            {scanProgress.currentFile && (
-              <p className="mt-2 text-micro text-ink-faint truncate">{scanProgress.currentFile}</p>
+            {scanProgress.currentTrack && (
+              <p className="mt-2 text-micro text-ink-faint truncate">{scanProgress.currentTrack}</p>
             )}
           </div>
         </div>
@@ -62,7 +59,7 @@ export function WelcomeView({ onImport, importing, scanProgress }: WelcomeViewPr
           </p>
         </div>
 
-        <div className="w-full rounded-[20px] border border-line bg-[#1C1C1E]/80 p-6 backdrop-blur-[16px]">
+        <div className="w-full rounded-[20px] border border-line bg-[#1C1C1E]/95 p-6">
           <h3 className="text-section text-ink">Supported Formats</h3>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {supportedFormats.map((fmt) => (

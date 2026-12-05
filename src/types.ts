@@ -19,22 +19,33 @@ export interface Track {
   title: string;
   artist: string;
   album: string;
+  albumArtist?: string | null;
   duration: string;
   durationMs?: number;
   codec: string;
+  bitrate?: number | null;
+  size?: number;
   art: ArtVariant;
-  coverDataUrl?: string;
+  /// Absolute path to the cached cover thumbnail, load with convertFileSrc().
+  coverFile?: string | null;
+  /// Embedded or sidecar LRC / unsynced lyrics text.
+  lrc?: string | null;
   plays?: number;
   favorite?: boolean;
+  missing?: boolean;
 }
 
 export interface Album {
   id: string;
   title: string;
   artist: string;
+  albumArtist?: string | null;
+  trackCount: number;
+  durationMs: number;
   codec: string;
   art: ArtVariant;
-  coverDataUrl?: string;
+  /// Absolute path to the cached cover thumbnail, load with convertFileSrc().
+  coverFile?: string | null;
 }
 
 export interface ReplayGain {

@@ -1,40 +1,67 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
+  Heart,
   ListMusic,
   Mic,
-  Minus,
-  Plus,
+  Pause,
+  Play,
+  Repeat2,
+  Shuffle,
   SkipBack,
   SkipForward,
+  Volume1,
   Volume2,
-  VolumeX,
 } from "lucide-react";
 import { cx } from "../lib/cx";
 import { AlbumArt } from "../components/AlbumArt";
-import { Equalizer } from "../components/Equalizer";
-import type { Track } from "../types";
+import { WindowControls } from "../components/WindowControls";
+import { formatDuration } from "../lib/library";
+import { usePlaybackProgress } from "../lib/playbackProgress";
+import type { ArtVariant, Track } from "../types";
+
+const AMBIENT_PALETTES: Record<ArtVariant, [string, string]> = {
+  sunset: ["rgba(255,45,85,0.18)", "rgba(59,40,204,0.15)"],
+  blonde: ["rgba(52,211,153,0.16)", "rgba(22,61,52,0.18)"],
+  currents: ["rgba(191,90,242,0.18)", "rgba(94,92,230,0.16)"],
+  "after-hours": ["rgba(250,36,60,0.20)", "rgba(251,191,36,0.10)"],
+  orange: ["rgba(249,115,22,0.18)", "rgba(180,83,9,0.14)"],
+  spaces: ["rgba(37,99,235,0.18)", "rgba(45,212,191,0.12)"],
+  violet: ["rgba(167,139,250,0.18)", "rgba(109,40,217,0.16)"],
+  gold: ["rgba(251,191,36,0.16)", "rgba(180,83,9,0.14)"],
+  mint: ["rgba(16,185,129,0.17)", "rgba(6,95,70,0.15)"],
+  ember: ["rgba(239,68,68,0.18)", "rgba(127,29,29,0.15)"],
+  ocean: ["rgba(2,132,199,0.18)", "rgba(125,211,252,0.12)"],
+};
+
+type RepeatMode = "off" | "all" | "one";
 
 interface LyricsViewProps {
+  open: boolean;
   current: Track | null;
   playing: boolean;
-  positionMs: number;
   durationMs: number;
   onBack: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onSeek: (ms: number) => void;
   onVolumeChange: (v: number) => void;
   volume: number;
+  shuffle: boolean;
+  onToggleShuffle: () => void;
+  repeat: RepeatMode;
+  onCycleRepeat: () => void;
   onToggleQueue: () => void;
   queueOpen: boolean;
   onToggleLyrics: () => void;
   lyricsActive: boolean;
   showDynamicMesh: boolean;
+  upNextTrack: Track | null;
 }
 
 interface LyricLine {
-  time: number; // ms
+  time: number; // ms, or -1 for unsynced lines
   text: string;
 }
 
@@ -58,341 +85,601 @@ function parseLRC(lrc: string): LyricLine[] {
   return result;
 }
 
-function generatePlaceholderLyrics(track: Track): LyricLine[] {
-  // Generate fake timed lyrics for demo
-  const lines = [
-    "Waiting in a car",
-    "Waiting for a ride in the dark",
-    "The night city grows",
-    "Look and see her eyes, they glow",
-    "Waiting in a car",
-    "Waiting for a ride in the dark",
-    "Drinking in the night",
-    "Following the neon lights",
-  ];
-  const duration = track.durationMs || 240000;
-  const interval = duration / (lines.length + 1);
-  return lines.map((text, i) => ({
-    time: Math.round((i + 1) * interval),
-    text,
-  }));
+function parseLyrics(raw: string): LyricLine[] {
+  const synced = parseLRC(raw);
+  if (synced.length > 0) return synced;
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((text) => ({ time: -1, text }));
 }
 
-function formatTime(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
+function formatFormatPill(codec: string): string {
+  const upper = codec.toUpperCase();
+  const isLossless =
+    upper.includes("FLAC") ||
+    upper.includes("ALAC") ||
+    upper.includes("WAV") ||
+    upper.includes("AIFF");
+  const bitMatch = codec.match(/(\d+)-?bit/i);
+  if (isLossless && bitMatch) return `Lossless · ${bitMatch[1]}-bit`;
+  if (isLossless) return "Lossless";
+  return codec.split(/\s+/).slice(0, 2).join(" ");
+}
+
+function formatAudioSpecs(track: Track, durationMs: number): string {
+  const dur = durationMs || track.durationMs || 0;
+  const kbps =
+    track.bitrate && track.bitrate > 0
+      ? track.bitrate
+      : track.size && track.size > 0 && dur > 0
+        ? Math.round((track.size * 8) / dur)
+        : null;
+  return kbps ? `${track.codec} · ${kbps.toLocaleString()} kbps` : track.codec;
 }
 
 export function LyricsView({
+  open,
   current,
   playing,
-  positionMs,
   durationMs,
   onBack,
   onTogglePlay,
   onPrev,
   onNext,
+  onSeek,
   onVolumeChange,
   volume,
+  shuffle,
+  onToggleShuffle,
+  repeat,
+  onCycleRepeat,
   onToggleQueue,
   queueOpen,
   onToggleLyrics,
   lyricsActive,
   showDynamicMesh,
+  upNextTrack,
 }: LyricsViewProps) {
+  const { positionMs, durationMs: liveDurationMs, playing: livePlaying } = usePlaybackProgress();
+  const effectiveDurationMs = liveDurationMs || durationMs;
+  const effectivePlaying = livePlaying || playing;
+
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
-  const [syncOffset, setSyncOffset] = useState(0);
-  const [localVolume, setLocalVolume] = useState(volume);
-  const [showVolume, setShowVolume] = useState(false);
-  const lyricsRef = useRef<HTMLDivElement>(null);
-  const activeLineRef = useRef<HTMLDivElement>(null);
+  const [liked, setLiked] = useState(false);
+  const [hidden, setHidden] = useState(!open);
+  const [stageHeight, setStageHeight] = useState(0);
+  const lyricsStageRef = useRef<HTMLDivElement>(null);
+  const lyricsTrackRef = useRef<HTMLDivElement>(null);
+  const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const wheelTimerRef = useRef<number | null>(null);
+  const currentYRef = useRef(48);
+  const targetYRef = useRef(48);
+  const wheelOffsetRef = useRef(0);
+  const snapNextRef = useRef(true);
+  const prevTrackIdRef = useRef<string | null>(current?.id ?? null);
+  const prevUpNextIdRef = useRef<string | null>(upNextTrack?.id ?? null);
+  const pendingDirRef = useRef<"next" | "prev" | null>(null);
+  const switchDirRef = useRef<"next" | "prev">("next");
+
+  const currentId = current?.id ?? null;
+  if (currentId !== prevTrackIdRef.current) {
+    if (pendingDirRef.current) {
+      switchDirRef.current = pendingDirRef.current;
+      pendingDirRef.current = null;
+    } else if (currentId && currentId === prevUpNextIdRef.current) {
+      switchDirRef.current = "next";
+    } else {
+      switchDirRef.current = "next";
+    }
+    prevTrackIdRef.current = currentId;
+  }
+  prevUpNextIdRef.current = upNextTrack?.id ?? null;
+  const switchDirection = switchDirRef.current;
 
   useEffect(() => {
-    if (!current) return;
-    // Try to extract LRC from track metadata (would come from tags in real impl)
-    const lrc = (current as Track & { lrc?: string }).lrc;
-    if (lrc) {
-      setLyrics(parseLRC(lrc));
+    setLiked(Boolean(current?.favorite));
+    wheelOffsetRef.current = 0;
+    snapNextRef.current = true;
+    lineRefs.current = [];
+    if (!current || !current.lrc) {
+      setLyrics([]);
     } else {
-      setLyrics(generatePlaceholderLyrics(current));
+      setLyrics(parseLyrics(current.lrc));
     }
-    setSyncOffset(0);
   }, [current]);
 
   useEffect(() => {
-    setLocalVolume(volume);
-  }, [volume]);
+    if (open) {
+      setHidden(false);
+      snapNextRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => setHidden(true), 240);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
-  const handleVolumeChange = (v: number) => {
-    setLocalVolume(v);
-    onVolumeChange(v);
-  };
+  useLayoutEffect(() => {
+    const el = lyricsStageRef.current;
+    if (!el) return;
+    setStageHeight(el.clientHeight);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setStageHeight(entry.contentRect.height);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [currentId, open]);
 
-  // Scroll active line into view
-  const activeIndex = lyrics.findIndex((line, i) => {
-    const nextTime = lyrics[i + 1]?.time ?? Infinity;
-    return positionMs + syncOffset >= line.time && positionMs + syncOffset < nextTime;
-  });
+  // Single rAF damped spring physics loop driving lyricsTrackRef directly on GPU (only when open)
+  useEffect(() => {
+    if (!open) return;
+    let rafId = 0;
+    const step = () => {
+      const trackEl = lyricsTrackRef.current;
+      if (trackEl) {
+        const goal = targetYRef.current + wheelOffsetRef.current;
+        const diff = goal - currentYRef.current;
+        if (Math.abs(diff) > 0.05) {
+          currentYRef.current += diff * 0.13;
+          trackEl.style.transform = `translate3d(0, ${currentYRef.current.toFixed(2)}px, 0)`;
+        } else if (diff !== 0) {
+          currentYRef.current = goal;
+          trackEl.style.transform = `translate3d(0, ${goal.toFixed(2)}px, 0)`;
+        }
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [open]);
 
   useEffect(() => {
-    if (activeLineRef.current && lyricsRef.current) {
-      const container = lyricsRef.current;
-      const active = activeLineRef.current;
-      const containerRect = container.getBoundingClientRect();
-      const activeRect = active.getBoundingClientRect();
-      if (activeRect.top < containerRect.top + 100 || activeRect.bottom > containerRect.bottom - 100) {
-        active.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!open || queueOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onBack();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, queueOpen, onBack]);
+
+  useEffect(() => {
+    return () => {
+      if (wheelTimerRef.current !== null) {
+        window.clearTimeout(wheelTimerRef.current);
+      }
+    };
+  }, []);
+
+  const activeIndex = lyrics.findIndex((line, i) => {
+    if (line.time < 0) return false;
+    const next = lyrics[i + 1];
+    const nextTime = next && next.time >= 0 ? next.time : Infinity;
+    return positionMs >= line.time && positionMs < nextTime;
+  });
+
+  useLayoutEffect(() => {
+    const viewportHeight = lyricsStageRef.current?.clientHeight || stageHeight;
+    const anchorY = viewportHeight * 0.38;
+    let nextTarget = 0;
+    if (lyrics.length === 0) {
+      nextTarget = 0;
+    } else if (activeIndex >= 0) {
+      const lineEl = lineRefs.current[activeIndex];
+      if (lineEl && viewportHeight > 0) {
+        const lineCenter = lineEl.offsetTop + lineEl.offsetHeight / 2;
+        nextTarget = Math.round(anchorY - lineCenter);
+      }
+    } else if (viewportHeight > 0) {
+      nextTarget = Math.round(anchorY - 32);
+    }
+    targetYRef.current = nextTarget;
+    if (snapNextRef.current) {
+      snapNextRef.current = false;
+      currentYRef.current = nextTarget;
+      if (lyricsTrackRef.current) {
+        lyricsTrackRef.current.style.transform = `translate3d(0, ${nextTarget.toFixed(2)}px, 0)`;
       }
     }
-  }, [activeIndex, lyrics]);
+  }, [activeIndex, lyrics, stageHeight]);
+
+  const handleWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      if (lyrics.length === 0) return;
+      const trackHeight = lyricsTrackRef.current?.offsetHeight ?? 0;
+      const minTranslate = Math.min(0, stageHeight * 0.62 - trackHeight);
+      const maxTranslate = stageHeight * 0.38;
+      const nextTotal = targetYRef.current + wheelOffsetRef.current - e.deltaY;
+      const clampedTotal = Math.max(minTranslate, Math.min(maxTranslate, nextTotal));
+      wheelOffsetRef.current = clampedTotal - targetYRef.current;
+
+      if (wheelTimerRef.current !== null) {
+        window.clearTimeout(wheelTimerRef.current);
+      }
+      wheelTimerRef.current = window.setTimeout(() => {
+        wheelOffsetRef.current = 0;
+      }, 2500);
+    },
+    [lyrics.length, stageHeight],
+  );
 
   if (!current) return null;
 
-  const adjustedPos = positionMs + syncOffset;
-  const progress = durationMs > 0 ? Math.min(1, Math.max(0, adjustedPos / durationMs)) : 0;
+  const progress = effectiveDurationMs > 0 ? Math.min(1, Math.max(0, positionMs / effectiveDurationMs)) : 0;
+  const remaining = Math.max(0, effectiveDurationMs - positionMs);
+
+  const [primaryGlow, secondaryGlow] = AMBIENT_PALETTES[current.art] ?? AMBIENT_PALETTES.sunset;
+  const trackAnimClass = switchDirection === "prev" ? "animate-track-prev" : "animate-track-next";
 
   return (
-    <div className="h-full w-full flex flex-col" style={{ background: "#0F091A" }}>
-      {/* Ambient bloom ellipses - decorative background */}
+    <div
+      aria-hidden={!open}
+      className={cx(
+        "fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden",
+        !open && "pointer-events-none",
+        !open && hidden && "invisible",
+      )}
+      style={{
+        background: "#0F091A",
+        opacity: open ? 1 : 0,
+        transform: open
+          ? "translate3d(0, 0, 0) scale(1)"
+          : hidden
+            ? "translate3d(0, 28px, 0) scale(0.985)"
+            : "translate3d(0, 20px, 0) scale(0.985)",
+        transition: open
+          ? "transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease"
+          : "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease",
+        willChange: "transform, opacity",
+        contain: "layout paint",
+      }}
+    >
       {showDynamicMesh && (
         <>
           <div
-            className="absolute -top-80 -left-40 h-[620px] w-[620px] rounded-full blur-[200px] pointer-events-none"
-            style={{ background: "#FA243C", opacity: 0.15, filter: "blur(200px)" }}
+            className="pointer-events-none absolute -top-80 -left-40 h-[620px] w-[620px] rounded-full"
+            style={{
+              background: `radial-gradient(circle, ${primaryGlow} 0%, transparent 70%)`,
+              transition: "background 600ms ease",
+            }}
           />
           <div
-            className="absolute top-40 right-20 h-[640px] w-[640px] rounded-full blur-[200px] pointer-events-none"
-            style={{ background: "#3B28CC", opacity: 0.12, filter: "blur(200px)" }}
+            className="pointer-events-none absolute top-40 right-20 h-[640px] w-[640px] rounded-full"
+            style={{
+              background: `radial-gradient(circle, ${secondaryGlow} 0%, transparent 70%)`,
+              transition: "background 600ms ease",
+            }}
           />
           <div
-            className="absolute top-120 left-1/2 -translate-x-1/2 h-[520px] w-[520px] rounded-full blur-[200px] pointer-events-none"
-            style={{ background: "#EC4899", opacity: 0.1, filter: "blur(200px)" }}
+            className="pointer-events-none absolute top-120 left-1/2 h-[520px] w-[520px] -translate-x-1/2 rounded-full"
+            style={{
+              background: `radial-gradient(circle, ${primaryGlow} 0%, transparent 70%)`,
+              transition: "background 600ms ease",
+            }}
           />
         </>
       )}
 
-      {/* Floating Top Bar */}
-      <div className="flex h-8 w-full items-center justify-between px-12 z-10">
-        <div className="flex items-center gap-5">
-          <button
-            onClick={onBack}
-            className={cx(
-              "flex h-8 w-[83px] items-center justify-center gap-2 rounded-full border border-line bg-white/[0.07] px-4 text-body font-medium text-ink-soft transition-colors hover:bg-white/[0.1]",
-            )}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            <span>Library</span>
-          </button>
-        </div>
+      {/* Full-Window Floating Top Bar */}
+      <header
+        data-tauri-drag-region
+        className="relative z-10 flex h-14 shrink-0 select-none items-center justify-between px-8"
+      >
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-white/[0.07] pl-2.5 pr-3.5 text-body font-medium text-ink-soft transition-colors hover:bg-white/[0.12]"
+        >
+          <ChevronLeft size={14} strokeWidth={1.75} />
+          <span>Library</span>
+        </button>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <button
+            type="button"
             onClick={onToggleLyrics}
             className={cx(
-              "flex h-8 items-center gap-2 rounded-full border border-line bg-white/[0.07] px-3 text-body font-semibold text-ink-soft transition-colors",
-              lyricsActive && "bg-accent/20 border-accent/50 text-accent-bright",
+              "flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-body font-semibold transition-colors",
+              lyricsActive
+                ? "border-accent/50 bg-accent/20 text-accent-bright"
+                : "border-line bg-white/[0.07] text-ink-soft hover:bg-white/[0.12]",
             )}
           >
-            <Mic className="h-4 w-4" />
+            <Mic size={13} strokeWidth={1.75} />
             <span>Lyrics</span>
           </button>
 
           <button
+            type="button"
             onClick={onToggleQueue}
             className={cx(
-              "flex h-8 items-center gap-2 rounded-full border border-line bg-white/[0.07] px-3 text-body font-medium text-ink-soft transition-colors",
-              queueOpen && "bg-accent/20 border-accent/50 text-accent-bright",
+              "flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-body font-medium transition-colors",
+              queueOpen
+                ? "border-accent/50 bg-accent/20 text-accent-bright"
+                : "border-line bg-white/[0.07] text-ink-soft hover:bg-white/[0.12]",
             )}
           >
-            <ListMusic className="h-4 w-4" />
+            <ListMusic size={13} strokeWidth={1.75} />
             <span>Up Next</span>
           </button>
 
-          {/* Window controls placeholder */}
-          <div className="flex h-3 w-[60px] items-center justify-end gap-2" />
+          <div className="pl-2">
+            <WindowControls />
+          </div>
         </div>
-      </div>
+      </header>
 
-      {/* Immersive Lyrics Stage */}
-      <div className="flex-1 flex items-center justify-center gap-[112px] px-12 pb-8">
-        {/* Left: Hero Artwork & Player Controls */}
-        <div className="flex flex-col items-center gap-6 w-[440px] flex-shrink-0">
-          {/* Hero Album Artwork */}
-          <div className="relative w-[380px] h-[380px] rounded-[20px] border border-line overflow-hidden" style={{ background: "#121528" }}>
+      {/* Immersive Lyrics Stage: Strict 12-col Grid Isolating Stationary Left Column */}
+      <div className="relative z-10 grid min-h-0 w-full flex-1 grid-cols-12 overflow-hidden px-10">
+        {/* Left: 100% Stationary Hero Artwork & Player Controls */}
+        <div
+          className="col-span-5 flex h-full select-none flex-col items-center justify-center pr-6"
+          style={{ contain: "layout paint" }}
+        >
+          <div className="flex w-[340px] flex-col items-center gap-5 xl:w-[380px]">
+          <div
+            key={`cover-${current.id}`}
+            className={cx(
+              "relative h-[340px] w-[340px] shrink-0 overflow-hidden rounded-[20px] border border-line shadow-hero xl:h-[380px] xl:w-[380px]",
+              trackAnimClass,
+            )}
+            style={{ background: "#121528" }}
+          >
             <AlbumArt
               variant={current.art}
-              coverDataUrl={current.coverDataUrl}
-              className="w-full h-full object-cover"
+              coverFile={current.coverFile ?? null}
+              album={current.album}
+              size="large"
+              className="h-full w-full"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent pointer-events-none" />
-            {playing && (
-              <Equalizer className="absolute bottom-8 left-1/2 -translate-x-1/2 h-12 text-accent-bright" />
-            )}
           </div>
 
-          {/* Player Controls Box */}
-          <div className="w-[380px] flex flex-col gap-4">
-            {/* Track Title & Favorite Row */}
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-title text-ink">{current.title}</p>
-                <p className="truncate text-body text-ink-dim">{current.artist}</p>
+          <div className="flex w-full flex-col gap-3.5">
+            {/* Title, Artist — Album, and Heart */}
+            <div
+              key={`meta-${current.id}`}
+              className={cx("flex items-center justify-between gap-3", trackAnimClass)}
+            >
+              <div className="min-w-0 flex-1 text-left">
+                <p className="truncate text-xl font-bold text-ink">{current.title}</p>
+                <p className="mt-0.5 truncate text-sm text-ink-dim">
+                  {current.artist} — {current.album}
+                </p>
               </div>
-              <button className="p-2 rounded-full text-ink-dim hover:text-accent-bright hover:bg-white/[0.07] transition-colors">
-                <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-7.682-7.682a4.5 4.5 0 00-6.364 6.364z" />
-                </svg>
-              </button>
-            </div>
-
-            {/* Scrubber Stack */}
-            <div className="flex flex-col gap-2">
-              <div className="relative h-2 w-full rounded-full bg-white/[0.07] cursor-pointer">
-                <div
-                  className="absolute top-0 left-0 h-full rounded-full bg-accent-bright transition-all duration-75"
-                  style={{ width: `${progress * 100}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-micro text-ink-faint">
-                <span>{formatTime(adjustedPos)}</span>
-                <span>{formatTime(durationMs)}</span>
-              </div>
-            </div>
-
-            {/* Transport Controls Row */}
-            <div className="flex items-center justify-center gap-5">
-              <button onClick={onPrev} className="p-2 text-ink-dim hover:text-ink transition-colors">
-                <SkipBack className="h-6 w-6" />
-              </button>
-              <button onClick={onTogglePlay} className="p-3 rounded-full bg-accent-bright text-white hover:bg-accent transition-colors">
-                {playing ? (
-                  <svg className="h-8 w-8" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-                  </svg>
-                ) : (
-                  <svg className="h-8 w-8" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M8 5v14l11-7-11-7z" />
-                  </svg>
-                )}
-              </button>
-              <button onClick={onNext} className="p-2 text-ink-dim hover:text-ink transition-colors">
-                <SkipForward className="h-6 w-6" />
-              </button>
-            </div>
-
-            {/* Volume Row */}
-            <div className="flex items-center justify-center gap-3">
               <button
-                onClick={() => setShowVolume(!showVolume)}
-                className={`p-2 text-ink-dim hover:text-ink transition-colors ${localVolume === 0 || showVolume ? "text-accent-bright" : ""}`}
+                type="button"
+                aria-label={liked ? "Unlike track" : "Like track"}
+                onClick={() => setLiked((v) => !v)}
+                className={cx(
+                  "grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-white/[0.06] transition-colors hover:bg-white/[0.12]",
+                  liked ? "text-accent-bright" : "text-ink-dim",
+                )}
               >
-                {localVolume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+                <Heart size={14} strokeWidth={1.75} fill={liked ? "currentColor" : "none"} />
               </button>
-              {showVolume && (
-                <div className="w-40">
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    value={localVolume}
-                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                    className="w-full h-2 appearance-none rounded-full bg-white/[0.07] accent-accent-bright cursor-pointer"
+            </div>
+
+            {/* Seek Bar + Elapsed / Format Pill / Remaining */}
+            <div className="flex flex-col gap-2">
+              <div className="group relative flex h-4 w-full items-center">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15 transition-[height] duration-150 group-hover:h-2.5">
+                  <div
+                    className="h-full rounded-full bg-white"
+                    style={{ width: `${progress * 100}%` }}
                   />
                 </div>
-              )}
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(effectiveDurationMs, 0)}
+                  value={Math.min(positionMs, effectiveDurationMs || 0)}
+                  aria-label="Seek"
+                  disabled={effectiveDurationMs <= 0}
+                  onChange={(e) => onSeek(Number(e.target.value))}
+                  className="clean-pill-slider absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+                />
+              </div>
+              <div className="flex items-center justify-between text-time text-ink-faint">
+                <span>{formatDuration(positionMs)}</span>
+                <span className="rounded-full border border-line bg-white/[0.06] px-2.5 py-0.5 text-tiny font-medium text-ink-soft">
+                  {formatFormatPill(current.codec)}
+                </span>
+                <span>-{formatDuration(remaining)}</span>
+              </div>
+            </div>
+
+            {/* Transport Controls: Shuffle, Prev, Solid White Play/Pause, Next, Repeat */}
+            <div className="flex items-center justify-center gap-5 pt-1">
+              <button
+                type="button"
+                aria-label="Shuffle"
+                aria-pressed={shuffle}
+                onClick={onToggleShuffle}
+                className={cx(
+                  "grid h-8 w-8 place-items-center rounded-full transition-colors hover:bg-white/[0.07]",
+                  shuffle ? "text-accent-bright" : "text-ink-dim",
+                )}
+              >
+                <Shuffle size={15} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                aria-label="Previous"
+                onClick={() => {
+                  pendingDirRef.current = "prev";
+                  onPrev();
+                }}
+                className="grid h-9 w-9 place-items-center rounded-full text-ink-soft transition-colors hover:bg-white/[0.07] hover:text-ink"
+              >
+                <SkipBack size={18} fill="currentColor" strokeWidth={0} />
+              </button>
+              <button
+                type="button"
+                aria-label={effectivePlaying ? "Pause" : "Play"}
+                onClick={onTogglePlay}
+                className="grid h-12 w-12 place-items-center rounded-full bg-white text-black shadow-card transition-transform duration-150 hover:scale-105"
+              >
+                {effectivePlaying ? (
+                  <Pause size={18} fill="currentColor" strokeWidth={0} />
+                ) : (
+                  <Play size={18} fill="currentColor" strokeWidth={0} className="translate-x-[1px]" />
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label="Next"
+                onClick={() => {
+                  pendingDirRef.current = "next";
+                  onNext();
+                }}
+                className="grid h-9 w-9 place-items-center rounded-full text-ink-soft transition-colors hover:bg-white/[0.07] hover:text-ink"
+              >
+                <SkipForward size={18} fill="currentColor" strokeWidth={0} />
+              </button>
+              <button
+                type="button"
+                aria-label={repeat === "one" ? "Repeat one" : repeat === "all" ? "Repeat all" : "Repeat off"}
+                aria-pressed={repeat !== "off"}
+                onClick={onCycleRepeat}
+                className={cx(
+                  "relative grid h-8 w-8 place-items-center rounded-full transition-colors hover:bg-white/[0.07]",
+                  repeat !== "off" ? "text-accent-bright" : "text-ink-dim",
+                )}
+              >
+                <Repeat2 size={15} strokeWidth={1.75} />
+                {repeat === "one" ? (
+                  <span className="absolute right-1 top-1 text-[8px] font-bold leading-none text-accent-bright">
+                    1
+                  </span>
+                ) : null}
+              </button>
+            </div>
+
+            {/* Volume Slider */}
+            <div className="flex items-center gap-2.5 pt-1">
+              <Volume1 size={14} strokeWidth={1.75} className="shrink-0 text-ink-dim" />
+              <div className="group relative flex h-4 flex-1 items-center">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15 transition-[height] duration-150 group-hover:h-2.5">
+                  <div
+                    className="h-full rounded-full bg-white"
+                    style={{ width: `${Math.round(volume * 100)}%` }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(volume * 100)}
+                  aria-label="Volume"
+                  onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
+                  className="clean-pill-slider absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+              </div>
+              <Volume2 size={14} strokeWidth={1.75} className="shrink-0 text-ink-dim" />
             </div>
           </div>
+          </div>
         </div>
 
-        {/* Right: Lyrics Canvas */}
-        <div className="flex-1 flex flex-col items-center gap-5 px-4 py-14" style={{ maxWidth: "790px" }}>
+        {/* Right: Left-Aligned GPU-Accelerated Lyrics Canvas */}
+        <div className="relative col-span-7 h-full min-h-0 overflow-hidden pl-6">
           <div
-            ref={lyricsRef}
-            className="flex-1 overflow-y-auto scrollbar-slim w-full"
-            style={{ scrollBehavior: "smooth" }}
+            ref={lyricsStageRef}
+            onWheel={handleWheel}
+            className="relative h-full w-full max-w-[780px] overflow-hidden"
+            style={{
+              contain: "strict",
+              maskImage: "linear-gradient(to bottom, transparent 0%, black 14%, black 84%, transparent 100%)",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, transparent 0%, black 14%, black 84%, transparent 100%)",
+            }}
           >
             {lyrics.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full text-ink-faint">
-                <Mic className="h-16 w-16 mb-4 text-ink-dim/30" />
-                <p className="text-body">No lyrics available</p>
-                <p className="text-meta mt-1">Synced lyrics will appear here when available</p>
+              <div className="flex h-full flex-col items-start justify-center text-left text-ink-faint">
+                <Mic className="mb-3 h-12 w-12 text-ink-dim/30" />
+                <p className="text-section text-ink-dim">No lyrics available</p>
+                <p className="mt-1 text-body text-ink-faint">
+                  No embedded USLT/LYRICS tags or sidecar .lrc file found for this track.
+                </p>
               </div>
             ) : (
-              lyrics.map((line, i) => (
-                <div
-                  key={i}
-                  ref={i === activeIndex ? activeLineRef : undefined}
-                  className={cx(
-                    "transition-all duration-300 px-4 text-center select-none",
-                    i === activeIndex
-                      ? "text-[44px] font-bold text-ink -translate-y-1 scale-[1.02]"
-                      : i === activeIndex - 1 || i === activeIndex + 1
-                        ? "text-[30px] font-bold text-ink/80"
-                        : i === activeIndex - 2 || i === activeIndex + 2
-                          ? "text-[28px] font-semibold text-ink/60"
-                          : "text-[28px] font-medium text-ink/30",
-                  )}
-                >
-                  {line.text}
+              <div
+                key={`stage-${current.id}`}
+                ref={lyricsTrackRef}
+                className="relative py-8 pr-12"
+                style={{
+                  transform: `translate3d(0, ${currentYRef.current.toFixed(2)}px, 0)`,
+                  willChange: "transform",
+                }}
+              >
+                <div className="animate-lyrics-stage-in flex flex-col gap-6">
+                  {lyrics.map((line, i) => {
+                    const isActive = i === activeIndex;
+                    const dist = activeIndex >= 0 ? Math.abs(i - activeIndex) : 99;
+                    const scale = isActive ? 1.08 : dist === 1 ? 1.0 : 0.96;
+                    const opacity = isActive ? 1.0 : dist === 1 ? 0.58 : dist === 2 ? 0.32 : 0.16;
+                    const delayMs =
+                      activeIndex >= 0 ? Math.max(0, Math.min((i - activeIndex) * 32, 160)) : 0;
+                    return (
+                      <div
+                        key={i}
+                        ref={(el) => {
+                          lineRefs.current[i] = el;
+                        }}
+                        onClick={line.time >= 0 ? () => onSeek(line.time) : undefined}
+                        className={cx(
+                          "my-2 w-[88%] max-w-[88%] select-none whitespace-normal break-words py-3 text-left text-3xl font-bold leading-snug tracking-tight text-white xl:text-4xl",
+                          line.time >= 0 && "cursor-pointer",
+                        )}
+                        style={{
+                          transform: `scale(${scale})`,
+                          transformOrigin: "left center",
+                          backfaceVisibility: "hidden",
+                          opacity,
+                          transition:
+                            "transform 480ms cubic-bezier(0.22, 1, 0.36, 1), opacity 480ms cubic-bezier(0.22, 1, 0.36, 1)",
+                          transitionDelay: `${delayMs}ms`,
+                          willChange: "transform, opacity",
+                        }}
+                      >
+                        {line.text}
+                      </div>
+                    );
+                  })}
                 </div>
-              ))
+              </div>
             )}
-          </div>
-
-          {/* LRC Sync Offset Pill */}
-          <div className="flex items-center gap-2 rounded-full border border-line bg-white/[0.07] px-3 py-1">
-            <Minus
-              onClick={() => setSyncOffset((o) => o - 500)}
-              className="p-1 text-ink-dim hover:text-ink transition-colors"
-            />
-            <span className="text-body font-medium text-ink-dim w-[157px] text-center">
-              Sync: {syncOffset < 0 ? "-" : "+"}{formatTime(Math.abs(syncOffset))}
-            </span>
-            <Plus
-              onClick={() => setSyncOffset((o) => o + 500)}
-              className="p-1 text-ink-dim hover:text-ink transition-colors"
-            />
           </div>
         </div>
       </div>
 
-      {/* Floating Bottom Bar */}
-      <div className="flex h-7 items-center justify-between px-12 pb-4 border-t border-line z-10">
-        <span className="text-meta font-medium text-[#9E96B0]">
-          {current.codec.split(" ")[0]} · {Math.round((current as Track & { bitrate?: number }).bitrate || 0) / 1000 || "?"} kbps · {" "}
-          {lyrics.length > 0 ? "Synced Lyrics" : "No Lyrics"}
+      {/* Clean Bottom Status Bar */}
+      <footer className="relative z-10 flex h-11 shrink-0 items-center justify-between border-t border-line px-8">
+        <span className="truncate text-meta font-medium text-[#9E96B0]">
+          {formatAudioSpecs(current, effectiveDurationMs)}
         </span>
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 rounded-full border border-line bg-white/[0.07] px-3">
-            <Minus
-              onClick={() => setSyncOffset((o) => o - 500)}
-              className="p-1 text-ink-dim hover:text-ink transition-colors"
-            />
-            <span className="text-body font-medium text-ink-dim w-[157px] text-center">
-              Sync: {syncOffset < 0 ? "-" : "+"}{formatTime(Math.abs(syncOffset))}
+        <button
+          key={upNextTrack?.id ?? "empty"}
+          type="button"
+          onClick={onToggleQueue}
+          className="animate-upnext-in flex max-w-[440px] items-center gap-1.5 truncate rounded-full border border-line bg-white/[0.06] px-3.5 py-1 text-meta text-ink-soft transition-colors hover:bg-white/[0.1]"
+        >
+          <span className="shrink-0 font-semibold text-ink-dim">Up Next:</span>
+          {upNextTrack ? (
+            <span className="truncate">
+              {upNextTrack.title} — {upNextTrack.artist} · {upNextTrack.duration}
             </span>
-            <Plus
-              onClick={() => setSyncOffset((o) => o + 500)}
-              className="p-1 text-ink-dim hover:text-ink transition-colors"
-            />
-          </div>
-
-          <button
-            onClick={onToggleQueue}
-            className={cx(
-              "flex h-7 items-center gap-2 rounded-full border border-line bg-white/[0.07] px-3 text-body font-medium text-ink-soft transition-colors",
-              queueOpen && "bg-accent/20 border-accent/50 text-accent-bright",
-            )}
-          >
-            <ListMusic className="h-4 w-4" />
-            <span>Up Next</span>
-          </button>
-        </div>
-      </div>
+          ) : (
+            <span className="text-ink-faint">Queue empty</span>
+          )}
+        </button>
+      </footer>
     </div>
   );
 }

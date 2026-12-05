@@ -1,6 +1,5 @@
 use std::{
     fs::File,
-    io::{BufReader, Seek, SeekFrom},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -10,10 +9,13 @@ use rodio::{
     cpal::traits::{DeviceTrait, HostTrait},
     Decoder, OutputStream, OutputStreamHandle, Sink, Source,
 };
+use crate::symphonia_source::SymphoniaSource;
+use lofty::config::{ParseOptions, ParsingMode};
 use lofty::probe::Probe;
 use lofty::file::TaggedFileExt;
 use lofty::tag::ItemKey;
 use serde::Serialize;
+
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +40,7 @@ struct Inner {
     duration_ms: Option<u64>,
     position_ms: u64,
     last_tick: Option<Instant>,
+    ignore_sink_pos_until: Option<Instant>,
     playing: bool,
     volume: f32,
     error: Option<String>,
@@ -59,7 +62,8 @@ pub struct ReplayGain {
 
 impl ReplayGain {
     pub fn from_file(path: &str) -> Option<Self> {
-        let tagged = Probe::open(path).ok()?.read().ok()?;
+        let parse_options = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
+        let tagged = Probe::open(path).ok()?.options(parse_options).read().ok()?;
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
         
         let track_gain = tag
@@ -99,6 +103,7 @@ impl ReplayGain {
         }
     }
     
+    #[allow(dead_code)]
     pub fn effective_peak(&self, use_album: bool) -> f32 {
         if use_album {
             self.album_peak.or(self.track_peak).unwrap_or(1.0)
@@ -127,6 +132,7 @@ impl AudioEngine {
                 duration_ms: None,
                 position_ms: 0,
                 last_tick: None,
+                ignore_sink_pos_until: None,
                 playing: false,
                 volume: 0.7,
                 error: None,
@@ -186,12 +192,45 @@ impl AudioEngine {
         Ok(names)
     }
 
+    /// Volume the sink should output: the user's slider combined with the
+    /// track's (or album's) ReplayGain factor. Returning 1.0 when a file has no
+    /// gain tags keeps untagged music at the plain slider volume.
+    fn sink_volume(inner: &Inner) -> f32 {
+        let gain = inner
+            .replay_gain
+            .as_ref()
+            .map(|rg| 10f32.powf(rg.effective_gain(inner.use_album_gain) / 20.0))
+            .unwrap_or(1.0);
+        (inner.volume * gain).max(0.0)
+    }
+
     fn sync_position(inner: &mut Inner) {
+        let in_seek_grace = inner
+            .ignore_sink_pos_until
+            .is_some_and(|until| Instant::now() < until);
         if let Some(sink) = &inner.sink {
-            // Prefer the sink's own clock when available; fall back to wall time.
-            let sink_pos = sink.get_pos().as_millis() as u64;
-            if inner.playing || sink_pos > 0 {
-                inner.position_ms = sink_pos;
+            if in_seek_grace {
+                if inner.playing {
+                    if let Some(tick) = inner.last_tick {
+                        let elapsed = tick.elapsed().as_millis() as u64;
+                        inner.position_ms = inner.position_ms.saturating_add(elapsed);
+                    }
+                }
+            } else {
+                inner.ignore_sink_pos_until = None;
+                let sink_pos = sink.get_pos().as_millis() as u64;
+                let sink_active = !sink.is_paused() && !sink.empty();
+                if sink_pos > 0 {
+                    inner.position_ms = sink_pos;
+                } else if inner.playing && sink_active {
+                    if let Some(tick) = inner.last_tick {
+                        let elapsed = tick.elapsed().as_millis() as u64;
+                        inner.position_ms = inner.position_ms.saturating_add(elapsed);
+                    }
+                }
+                if sink_active {
+                    inner.playing = true;
+                }
             }
         } else if inner.playing {
             if let Some(tick) = inner.last_tick {
@@ -205,7 +244,7 @@ impl AudioEngine {
 
         let ended_by_sink = inner.sink.as_ref().is_some_and(|sink| sink.empty());
         if let Some(dur) = inner.duration_ms {
-            if inner.playing && (inner.position_ms >= dur || ended_by_sink) {
+            if !in_seek_grace && inner.playing && (inner.position_ms >= dur || ended_by_sink) {
                 inner.position_ms = dur;
                 inner.playing = false;
                 inner.last_tick = None;
@@ -255,7 +294,7 @@ impl AudioEngine {
         }
         let seek = seek_ms.unwrap_or(0);
 
-        let (generation, _volume) = {
+        let generation = {
             let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(sink) = inner.sink.take() {
                 sink.stop();
@@ -266,39 +305,69 @@ impl AudioEngine {
             inner.duration_ms = None;
             inner.playing = false;
             inner.last_tick = None;
+            inner.ignore_sink_pos_until = if seek > 0 {
+                Some(Instant::now() + Duration::from_millis(400))
+            } else {
+                None
+            };
             inner.error = None;
             inner.ended = false;
             inner.replay_gain = ReplayGain::from_file(&path);
             Self::ensure_stream(&mut inner)?;
-            (inner.generation, inner.volume)
+            inner.generation
         };
 
         let engine = self.clone();
         let seek_after_open = seek; // Store seek position for after sink creation
         std::thread::spawn(move || {
             let result = (|| -> Result<Option<u64>, String> {
-                let file =
-                    File::open(&path_buf).map_err(|e| format!("failed to open file: {e}"))?;
+                // Debug: log file path and extension
+                eprintln!("[AudioEngine] Attempting to open: {}", path_buf.display());
+                let ext = path_buf.extension().and_then(|s| s.to_str()).unwrap_or("");
+                eprintln!("[AudioEngine] File extension: {}", ext);
                 
                 // Always create decoder at position 0 to avoid symphonia initialization seek panic
                 // Seeking will be handled by sink.try_seek after decoder creation
-                let decoder = Decoder::new(BufReader::new(file))
-                    .map_err(|e| format!("unsupported or corrupt audio: {e}"))?;
-                let duration_ms = decoder.total_duration().map(|d| d.as_millis() as u64);
-                let source = decoder.convert_samples::<f32>();
+                
+                // Use SymphoniaSource across all formats so accurate seeking works
+                // uniformly for FLAC, MP3, M4A, ALAC, AAC, OGG, WAV, and AIFF;
+                // fall back to rodio::Decoder only if SymphoniaSource cannot probe.
+                let (duration_ms, source): (Option<u64>, Box<dyn Source<Item = f32> + Send>) =
+                    match SymphoniaSource::new_with_extension(&path_buf, ext) {
+                        Ok(symphonia_source) => {
+                            let duration_ms =
+                                symphonia_source.total_duration().map(|d| d.as_millis() as u64);
+                            let source = symphonia_source.convert_samples::<f32>();
+                            (duration_ms, Box::new(source))
+                        }
+                        Err(_) => {
+                            let file = File::open(&path_buf)
+                                .map_err(|e| format!("failed to open file: {e}"))?;
+                            let decoder = Decoder::new(file).map_err(|e| {
+                                eprintln!("[AudioEngine] Decoder error: {}", e);
+                                format!("unsupported or corrupt audio: {e}")
+                            })?;
+                            let duration_ms =
+                                decoder.total_duration().map(|d| d.as_millis() as u64);
+                            let source = decoder.convert_samples::<f32>();
+                            (duration_ms, Box::new(source))
+                        }
+                    };
                 
                 let mut inner = engine.inner.lock().unwrap_or_else(|p| p.into_inner());
                 if inner.generation != generation {
                     return Ok(duration_ms);
                 }
                 Self::ensure_stream(&mut inner)?;
-                let volume = inner.volume;
                 let handle = inner
                     .handle
                     .as_ref()
                     .ok_or_else(|| "audio output unavailable".to_string())?;
                 let sink =
                     Sink::try_new(handle).map_err(|e| format!("failed to create sink: {e}"))?;
+                // Apply volume + ReplayGain before the first sample is appended;
+                // otherwise a new track briefly blasts at the sink's default 100%.
+                sink.set_volume(Self::sink_volume(&inner));
                 sink.append(source);
                 // Seek on the sink after creation if a seek position was requested
                 if seek_after_open > 0 {
@@ -320,6 +389,10 @@ impl AudioEngine {
                 inner.duration_ms = duration_ms;
                 inner.playing = autoplay;
                 inner.last_tick = if autoplay { Some(Instant::now()) } else { None };
+                if seek_after_open > 0 {
+                    inner.position_ms = duration_ms.map(|d| seek_after_open.min(d)).unwrap_or(seek_after_open);
+                    inner.ignore_sink_pos_until = Some(Instant::now() + Duration::from_millis(400));
+                }
                 inner.error = None;
                 inner.ended = false;
                 Ok(duration_ms)
@@ -339,33 +412,47 @@ impl AudioEngine {
     }
 
     pub fn toggle(&self) -> AudioSnapshot {
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        Self::sync_position(&mut inner);
-        let should_resume = if let Some(sink) = &inner.sink {
-            if inner.playing {
-                sink.pause();
-                inner.playing = false;
-                inner.last_tick = None;
-                None
+        // A finished track leaves the sink empty, so resuming it would play
+        // nothing. Reopen the current file from the beginning instead.
+        let restart_path = {
+            let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            Self::sync_position(&mut inner);
+            let at_end = inner.ended
+                || inner
+                    .sink
+                    .as_ref()
+                    .is_some_and(|sink| sink.empty());
+            if at_end {
+                inner.path.as_ref().map(|p| p.to_string_lossy().to_string())
             } else {
-                Some(inner.ended)
+                None
             }
-        } else {
-            None
         };
 
-        if let Some(was_ended) = should_resume {
-            if was_ended {
-                if let Some(dur) = inner.duration_ms {
-                    inner.position_ms = inner.position_ms.min(dur);
-                }
-                inner.ended = false;
+        if let Some(path) = restart_path {
+            if let Ok(snapshot) = self.open(path, Some(0), true) {
+                return snapshot;
+            }
+        }
+
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        Self::sync_position(&mut inner);
+        if inner.playing {
+            if let Some(sink) = &inner.sink {
+                sink.pause();
+            }
+            inner.playing = false;
+            inner.last_tick = None;
+        } else {
+            if let Some(dur) = inner.duration_ms {
+                inner.position_ms = inner.position_ms.min(dur);
             }
             if let Some(sink) = &inner.sink {
                 sink.play();
+                inner.playing = true;
+                inner.ended = false;
+                inner.last_tick = Some(Instant::now());
             }
-            inner.playing = true;
-            inner.last_tick = Some(Instant::now());
         }
         Self::snapshot_locked(&mut inner)
     }
@@ -400,9 +487,8 @@ impl AudioEngine {
             if seek_ok {
                 inner.position_ms = target;
                 inner.ended = false;
-                if inner.playing {
-                    inner.last_tick = Some(Instant::now());
-                }
+                inner.ignore_sink_pos_until = Some(Instant::now() + Duration::from_millis(350));
+                inner.last_tick = if inner.playing { Some(Instant::now()) } else { None };
                 return Ok(Self::snapshot_locked(&mut inner));
             }
         }
@@ -423,7 +509,7 @@ impl AudioEngine {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.volume = volume;
         if let Some(sink) = &inner.sink {
-            sink.set_volume(volume);
+            sink.set_volume(Self::sink_volume(&inner));
         }
         Self::snapshot_locked(&mut inner)
     }
@@ -431,10 +517,8 @@ impl AudioEngine {
     pub fn set_replay_gain_mode(&self, use_album: bool) -> AudioSnapshot {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.use_album_gain = use_album;
-        if let (Some(sink), Some(rg)) = (&inner.sink, &inner.replay_gain) {
-            let gain_db = rg.effective_gain(use_album);
-            let linear_gain = 10f32.powf(gain_db / 20.0);
-            sink.set_volume(inner.volume * linear_gain);
+        if let Some(sink) = &inner.sink {
+            sink.set_volume(Self::sink_volume(&inner));
         }
         Self::snapshot_locked(&mut inner)
     }

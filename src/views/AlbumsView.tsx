@@ -1,15 +1,46 @@
-import type { Album, Track } from "../types";
+import { memo } from "react";
+import type { Album } from "../types";
 import { AlbumArt } from "../components/AlbumArt";
 
-export function AlbumsView({
-  albums,
-  tracks,
-  onOpenAlbum,
-}: {
+interface AlbumsViewProps {
   albums: Album[];
-  tracks: Track[];
   onOpenAlbum: (albumId: string) => void;
+}
+
+const AlbumCard = memo(function AlbumCard({
+  album,
+  onClick,
+}: {
+  album: Album;
+  onClick: () => void;
 }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex flex-col gap-2 text-left"
+      style={{ contain: "content" }}
+    >
+      <AlbumArt
+        variant={album.art}
+        coverFile={album.coverFile ?? null}
+        album={album.title}
+        loading="eager"
+        decoding="sync"
+        className="aspect-square rounded-md"
+      />
+      <span className="w-full truncate text-xs font-medium text-ink">{album.title}</span>
+      <span className="flex h-4 items-center gap-1.5">
+        <span className="truncate text-[11px] text-white/60">{album.artist}</span>
+        <span className="shrink-0 text-[11px] text-white/60">
+          · {album.trackCount}
+        </span>
+      </span>
+    </button>
+  );
+});
+
+export const AlbumsView = memo(function AlbumsView({ albums, onOpenAlbum }: AlbumsViewProps) {
   return (
     <div className="flex flex-col gap-4 px-8 pb-7 pt-6">
       <div className="flex h-8 items-center justify-between">
@@ -21,33 +52,21 @@ export function AlbumsView({
           No albums in your local library. Import audio files to see albums here.
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-          {albums.map((album) => {
-            const trackCount = tracks.filter((t) => `${t.album}__${t.artist}` === album.id).length;
-            return (
-              <button
+        <div
+          className="overflow-y-auto scrollbar-slim pr-1"
+          style={{ height: "calc(100vh - 180px)", contain: "strict" }}
+        >
+          <div className="grid grid-cols-3 gap-3.5 pb-12 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-10">
+            {albums.map((album) => (
+              <AlbumCard
                 key={album.id}
-                type="button"
+                album={album}
                 onClick={() => onOpenAlbum(album.id)}
-                className="group flex flex-col gap-2 text-left"
-              >
-                <AlbumArt
-                  variant={album.art}
-                  coverDataUrl={album.coverDataUrl}
-                  className="aspect-square rounded-card border border-line-strong shadow-card transition group-hover:brightness-110"
-                />
-                <span className="w-full truncate text-row text-ink">{album.title}</span>
-                <span className="flex h-4 items-center gap-1.5">
-                  <span className="truncate text-meta text-ink-dim">{album.artist}</span>
-                  <span className="h-4 shrink-0 rounded bg-white/[0.07] px-[5px] py-px text-tiny text-codec">
-                    {trackCount} track{trackCount === 1 ? "" : "s"}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
+              />
+            ))}
+          </div>
         </div>
       )}
     </div>
   );
-}
+});

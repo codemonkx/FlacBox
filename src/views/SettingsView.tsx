@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   AudioLines,
+  Check,
   FolderPlus,
+  FolderMinus,
   HardDrive,
   Keyboard,
   Monitor,
@@ -88,13 +90,24 @@ function ToggleSwitch({
 }) {
   return (
     <div className="flex items-center gap-3">
-      <label className="flex items-center gap-2 cursor-pointer">
+      <label className="flex items-center gap-2.5 cursor-pointer select-none">
         <input
           type="checkbox"
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
-          className="h-4 w-4 rounded border-line bg-white/[0.04] text-accent-bright focus:ring-accent/50 appearance-none cursor-pointer"
+          className="peer sr-only"
         />
+        <span
+          className={cx(
+            "grid h-4 w-4 shrink-0 place-items-center rounded border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-accent/50",
+            checked
+              ? "border-accent-bright bg-accent-bright text-white"
+              : "border-line-bright bg-white/[0.04] text-transparent",
+          )}
+          aria-hidden="true"
+        >
+          <Check size={11} strokeWidth={2.5} />
+        </span>
         <span className="text-body text-ink-dim">{label}</span>
       </label>
       {description ? <span className="text-micro text-ink-faint">{description}</span> : null}
@@ -151,6 +164,9 @@ export function SettingsView({
   onToggleMediaKeys,
   enableScrobbling,
   onToggleScrobbling,
+  watchedFolders,
+  onAddWatchedFolder,
+  onRemoveWatchedFolder,
 }: {
   trackCount: number;
   queueCount: number;
@@ -180,6 +196,9 @@ export function SettingsView({
   onToggleMediaKeys: (checked: boolean) => void;
   enableScrobbling: boolean;
   onToggleScrobbling: (checked: boolean) => void;
+  watchedFolders: string[];
+  onAddWatchedFolder: () => void;
+  onRemoveWatchedFolder: (folder: string) => void;
 }) {
   const deviceOptions =
     outputDevice && !devices.includes(outputDevice)
@@ -403,6 +422,47 @@ export function SettingsView({
               ) : null}
             </div>
           ) : null}
+
+          <div className="mt-1 h-px w-full bg-line" />
+
+          <div className="flex items-center justify-between gap-3 text-row-strong text-ink">
+            <div className="flex items-center gap-2">
+              <FolderPlus size={14} strokeWidth={1.5} className="text-ink-dim" />
+              Music Folders
+            </div>
+            <button
+              type="button"
+              onClick={onAddWatchedFolder}
+              className="flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-meta font-medium text-ink-dim hover:bg-white/[0.07] hover:text-ink-soft"
+            >
+              <FolderPlus size={12} strokeWidth={1.5} /> Add Folder
+            </button>
+          </div>
+          <p className="text-body text-ink-dim">
+            Folders are watched for changes. New files are added automatically; removed files are cleaned up on next launch.
+          </p>
+          {watchedFolders.length > 0 ? (
+            <ul className="space-y-1 max-h-40 overflow-y-auto">
+              {watchedFolders.map((folder) => (
+                <li key={folder} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-[#1C1C1E] p-3">
+                  <span className="text-body text-ink-dim truncate" title={folder}>{folder}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveWatchedFolder(folder)}
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-dim hover:bg-white/[0.07] hover:text-ink-soft"
+                    aria-label={`Remove ${folder}`}
+                    title="Remove folder"
+                  >
+                    <FolderMinus size={12} strokeWidth={1.5} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="rounded-lg border border-line bg-[#1C1C1E] p-3 text-center">
+              <span className="text-body text-ink-faint">No music folders configured</span>
+            </div>
+          )}
 
           <div className="mt-1 h-px w-full bg-line" />
 

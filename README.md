@@ -1,96 +1,63 @@
 # FlacBox
 
-A local listening player for your own music. Tauri v2 + React + TypeScript + Tailwind CSS,
-with a custom chrome and the FlacBox interface from the FigCraft document.
+A fast, native local lossless music player for Linux built with Tauri v2, Rust, and React.
 
-## Scope
+![FlacBox Figcraft Design](./assets/figcraft-preview.png)
 
-Pure local listening player. No playlists, no folder-tree browsing, no metadata/tag editing.
-Import uses a file picker only.
+[![Design: Figcraft](https://img.shields.io/badge/Design-Figcraft-8B5CF6?style=flat-square)](./design/FlacBox.figcraft)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-## Features
+## Inspiration
 
-- **Playback** — native audio backend via `rodio` + `symphonia` (FLAC, WAV, MP3, AAC/M4A, OGG,
-  Opus, ALAC, AIFF), play/pause, seek, volume, previous/next, shuffle, and repeat
-  `off | all | one`.
-- **Library** — file-picker import, read-only metadata and embedded artwork via `lofty`, a
-  searchable library, and album/artist/song views.
-- **Queue** — Up Next slide-over with drag-to-reorder, remove, clear, and playback history.
-  Autoplay continues with similar local tracks (same artist, then same album) when the queue
-  and library order run out.
-- **Persistence** — volume, last track, queue, library metadata, shuffle/repeat, autoplay,
-  output device, and keyboard bindings are stored in the app data directory. Embedded artwork
-  is cached on disk, not in `state.json`.
-- **Metadata cache** — scans are cached by file path, size, and modified time under
-  `<app-data>/cache`, so reopening a library skips re-reading unchanged audio files.
-- **Missing-file recovery** — missing saved tracks are reported in-app and can be removed from
-  the library in one action (banner or Settings).
-- **Settings** — local library stats, output-device selection, cache size/refresh/clear,
-  missing-file cleanup, and editable keyboard shortcuts.
-- **Custom chrome** — `decorations: false`, drag regions, and top-right
-  minimize/maximize/close controls.
+FlacBox was designed in **Figcraft** ([design/FlacBox.figcraft](./design/FlacBox.figcraft)) and inspired by the clean aesthetic and fluid full-screen synced lyrics experience of Apple Music. It is built as a lightweight, offline-first native Linux application—without Electron bloat—using AI agent-assisted development.
 
-## Keyboard shortcuts
+It stays strictly focused as a pure local listening player: no playlists, no folder-tree browsing, and no metadata/tag editing.
 
-Defaults (all rebindable in Settings):
+## What FlacBox Gives You
 
-| Action              | Default   |
-| ------------------- | --------- |
-| Play / Pause        | `Space`   |
-| Next track          | `N`       |
-| Previous track      | `P`       |
-| Seek forward / back | `→` / `←` |
-| Volume up / down    | `↑` / `↓` |
+- **Lossless Local Audio Playback** — Native playback for FLAC, ALAC/M4A, WAV, MP3, OGG, Opus, and AIFF via `symphonia` and `rodio`, complete with bit-depth and sample-rate badges.
+- **Full-Screen Synced Teleprompter Lyrics** — Smooth 60 FPS GPU-composited entrance/exit transitions and a `requestAnimationFrame` spring-physics scroll loop for embedded `USLT`/`LYRICS` tags and sidecar `.lrc` files.
+- **Sleek Pill-Style Seek & Volume Sliders** — Clean, thumb-free Apple-Music-style pill bars across the transport bar and full-screen Lyrics view.
+- **Floating Up Next Queue Popover** — GPU-animated popover card with drag-to-reorder queue management, playback history, and similar-track local Autoplay.
+- **Cached Cover-Art Thumbnails** — Dual-resolution on-disk artwork cache extracted via `lofty` and `image`, plus incremental library rescanning and missing-file recovery.
+- **Cross-Distro Wayland/X11 Linux Support** — PipeWire audio output, custom borderless window chrome (`decorations: false`) with top-right window controls, and native Wayland/WebKitGTK environment handling.
 
-Shortcuts are ignored while typing in search or text fields.
+## Tech Stack
 
-## Scripts
+- **Shell & Runtime**: Tauri v2 (Rust + WebKitGTK)
+- **Audio & Metadata (Rust)**: `symphonia`, `rodio`, `lofty`, `image`
+- **Frontend**: React, TypeScript, Vite, Tailwind CSS
+- **UI/UX Design**: Figcraft
+
+## Installation & Uninstall
+
+### Prerequisites
+
+Install the Tauri v2 system dependencies (WebKitGTK 4.1, GTK3, ALSA/PipeWire dev headers), Node.js, and Rust toolchain for your distro (`pacman`, `apt`, `dnf`, `zypper`, or `xbps`).
+
+### Install
+
+Clone the repository and run [install.sh](./install.sh) to build the optimized release binary and install FlacBox to `~/.local/bin/flacbox` along with its icon and `.desktop` launcher entry:
 
 ```bash
+git clone https://github.com/codemonkx/FlacBox.git
+cd FlacBox
 npm install
-npm run dev        # Vite on http://127.0.0.1:1420
-npm test           # Vitest unit tests
-npm run build      # typecheck + production bundle
-npm run tauri dev  # desktop window (1440×960, decorations off)
-npm run tauri build
+chmod +x install.sh
+./install.sh
 ```
 
-Rust backend checks:
+Once installed, launch `flacbox` from your terminal or select **FlacBox** in your desktop launcher.
+
+### Uninstall
+
+Run [uninstall.sh](./uninstall.sh) to remove `~/.local/bin/flacbox`, the icon, and the `.desktop` entry:
 
 ```bash
-cargo check --manifest-path src-tauri/Cargo.toml
+chmod +x uninstall.sh
+./uninstall.sh
 ```
 
-## Structure
+## License
 
-- `src/components` — `AppShell`, `Sidebar`, `TopTransportBar`, `UpNextDrawer`, `AlbumArt`,
-  `WindowControls`
-- `src/views` — `RecentlyAdded`, `AlbumsView`, `AlbumDetail`, `ArtistsView`, `SongsView`,
-  `NowPlayingView`, `SettingsView`
-- `src/lib` — Tauri command wrappers (`audio`, `library`, `window`), shortcut/queue helpers
-- `src/index.css` — Tailwind v4 theme tokens measured from FigCraft frames 449 / 2219 / 2833
-- `src-tauri/src/audio.rs` — playback engine, snapshot state, output-device selection
-- `src-tauri/src/library.rs` — metadata scan, artwork extraction, on-disk cache, persisted state
-- `src-tauri` — Tauri v2 shell (`decorations: false`, transparent, drag region + custom traffic
-  lights)
-
-## Platform notes
-
-Windows uses WASAPI and Linux uses PipeWire through the native audio backend. Output-device
-selection is available in Settings and falls back to the system default when a saved device is
-no longer present.
-
-## Tests and checks
-
-```bash
-npm run lint        # TypeScript typecheck
-npm test            # Vitest unit tests
-npm run build       # typecheck + production bundle
-cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo check --manifest-path src-tauri/Cargo.toml
-```
-
-Coverage focus: shortcut normalization/merge, queue reorder, duration/album helpers, Rust
-persisted-state versioning, cache index versioning, and cache cover GC.
+Licensed under the [MIT License](./LICENSE).

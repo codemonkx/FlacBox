@@ -16,6 +16,7 @@ import { WelcomeView } from "../views/WelcomeView";
 import { LyricsView } from "../views/LyricsView";
 import { SearchResultsView } from "../views/SearchResultsView";
 import { isTauri } from "../lib/window";
+import { getDemoScreen } from "../lib/demo";
 import {
   audioListDevices,
   audioOpen,
@@ -62,7 +63,14 @@ import {
 } from "../lib/shortcuts";
 
 export function AppShell() {
-  const [view, setView] = useState<ViewId>("recent");
+  const initialDemoScreen = !isTauri ? getDemoScreen() : null;
+  const [view, setView] = useState<ViewId>(
+    initialDemoScreen === "lyrics"
+      ? "lyrics"
+      : initialDemoScreen === "albums"
+        ? "albums"
+        : "recent",
+  );
   const [tracks, setTracks] = useState<Track[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [queue, setQueue] = useState<Track[]>([]);
@@ -70,7 +78,7 @@ export function AppShell() {
   const [playing, setPlaying] = useState(false);
   const [durationMs, setDurationMs] = useState(0);
   const [volume, setVolume] = useState(0.7);
-  const [queueOpen, setQueueOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(initialDemoScreen === "upnext");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shuffle, setShuffle] = useState(false);
@@ -348,7 +356,6 @@ export function AppShell() {
     let mounted = true;
     let syncTimer: number | undefined;
     (async () => {
-      if (!isTauri) return;
       try {
         // Load library from persistent cache (tracks + watched folders)
         const library = await loadLibrary();

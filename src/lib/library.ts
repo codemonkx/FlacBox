@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { Album, ArtVariant, Track } from "../types";
 import type { Shortcuts } from "./shortcuts";
 import { isTauri } from "./window";
+import { DEMO_PERSISTED_STATE, DEMO_TRACKS } from "./demo";
 
 export interface ScannedTrack {
   id: string;
@@ -289,7 +290,7 @@ export async function libraryScanAudioFolder(path: string): Promise<string[]> {
 }
 
 export async function loadPersistedState(): Promise<PersistedState> {
-  if (!isTauri) return {};
+  if (!isTauri) return DEMO_PERSISTED_STATE;
   return invoke<PersistedState>("library_load_state");
 }
 
@@ -322,7 +323,9 @@ export async function libraryPruneCache(keepPaths: string[]): Promise<void> {
 }
 
 export async function loadLibrary(): Promise<LibraryData | null> {
-  if (!isTauri) return null;
+  if (!isTauri) {
+    return { tracks: DEMO_TRACKS, watchedFolders: ["~/Music/Lossless"] };
+  }
   try {
     const result = await invoke<LibraryData>("library_load_library");
     console.log("[loadLibrary] OK:", result.tracks.length, "tracks,", result.watchedFolders.length, "watched folders");

@@ -2,10 +2,30 @@
 
 A fast, native local lossless music player for Linux built with Tauri v2, Rust, and React.
 
-![FlacBox Figcraft Design](./assets/figcraft-preview.png)
+[![FlacBox Interactive Preview](./assets/screen-lyrics.png)](https://codemonkx.github.io/FlacBox/)
 
+[![Interactive Live Preview](https://img.shields.io/badge/Interactive-Live%20Preview-10B981?style=flat-square)](https://codemonkx.github.io/FlacBox/)
 [![Design: Figcraft](https://img.shields.io/badge/Design-Figcraft-8B5CF6?style=flat-square)](./design/FlacBox.figcraft)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
+
+> **[Open Interactive UI Demo](https://codemonkx.github.io/FlacBox/)** — Click through the library, full-screen synced lyrics, and floating Up Next popover directly in your browser.
+
+<details>
+<summary>View All UI Screens</summary>
+
+### Full-Screen Synced Lyrics
+<img src="./assets/screen-lyrics.png" alt="FlacBox Full-Screen Lyrics" width="100%" />
+
+### Recently Added & 10-Column Library
+<img src="./assets/screen-library.png" alt="FlacBox Library View" width="100%" />
+
+### Floating Up Next Queue Popover
+<img src="./assets/screen-upnext.png" alt="FlacBox Floating Up Next Popover" width="100%" />
+
+### Albums Grid
+<img src="./assets/screen-albums.png" alt="FlacBox Albums Grid" width="100%" />
+
+</details>
 
 ## Inspiration
 

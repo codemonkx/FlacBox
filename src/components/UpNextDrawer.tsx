@@ -195,6 +195,8 @@ export const UpNextDrawer = memo(function UpNextDrawer({
             "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease",
           willChange: "transform, opacity",
           contain: "layout paint",
+          backfaceVisibility: "hidden",
+          WebkitFontSmoothing: "antialiased",
         }}
       >
         <div className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-3">
@@ -236,8 +238,8 @@ export const UpNextDrawer = memo(function UpNextDrawer({
             >
               <span
                 className={cx(
-                  "absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all",
-                  autoplay ? "left-4" : "left-0.5",
+                  "absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-150",
+                  autoplay ? "translate-x-3.5" : "translate-x-0",
                 )}
               />
             </span>

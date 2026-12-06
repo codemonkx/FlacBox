@@ -189,21 +189,29 @@
   .animate-track-next {
     animation: lyricsTrackNext 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
     will-change: transform, opacity;
+    backface-visibility: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
   .animate-track-prev {
     animation: lyricsTrackPrev 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
     will-change: transform, opacity;
+    backface-visibility: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
   .animate-lyrics-stage-in {
     animation: lyricsStageIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
     will-change: transform, opacity;
+    backface-visibility: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
   .animate-upnext-in {
     animation: lyricsUpNextIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
     will-change: transform, opacity;
+    backface-visibility: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
   .clean-pill-slider {

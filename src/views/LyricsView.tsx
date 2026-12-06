@@ -337,6 +337,8 @@ export function LyricsView({
           : "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease",
         willChange: "transform, opacity",
         contain: "layout paint",
+        backfaceVisibility: "hidden",
+        WebkitFontSmoothing: "antialiased",
       }}
     >
       {showDynamicMesh && (
@@ -640,6 +642,7 @@ export function LyricsView({
                           transform: `scale(${scale})`,
                           transformOrigin: "left center",
                           backfaceVisibility: "hidden",
+                          WebkitFontSmoothing: "antialiased",
                           opacity,
                           transition:
                             "transform 480ms cubic-bezier(0.22, 1, 0.36, 1), opacity 480ms cubic-bezier(0.22, 1, 0.36, 1)",

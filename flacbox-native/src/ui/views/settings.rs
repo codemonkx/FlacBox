@@ -508,7 +508,7 @@ pub fn render_settings_view(
                     ("Space", "Play/Pause"),
                     ("N / P", "Next/Prev"),
                     ("← / →", "Seek"),
-                    ("L", "Lyrics"),
+                    ("C", "Lyrics"),
                     ("Q", "Up Next"),
                     ("Esc", "Close"),
                 ]

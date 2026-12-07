@@ -62,6 +62,9 @@ pub struct FlacBoxApp {
     selected_album: Option<String>,
     selected_artist: Option<String>,
     lyrics_open: bool,
+    lyrics_transition: f32,
+    lyrics_transition_from: f32,
+    lyrics_transition_start: Option<std::time::Instant>,
     lyrics_state: LyricsViewState,
     up_next_open: bool,
     search: String,
@@ -127,6 +130,9 @@ impl FlacBoxApp {
             selected_album: None,
             selected_artist: None,
             lyrics_open: false,
+            lyrics_transition: 0.0,
+            lyrics_transition_from: 0.0,
+            lyrics_transition_start: None,
             lyrics_state: LyricsViewState::default(),
             up_next_open: false,
             search: String::new(),
@@ -196,7 +202,34 @@ impl FlacBoxApp {
         }
     }
 
+    fn set_lyrics_open(&mut self, open: bool) {
+        if self.lyrics_open != open {
+            self.lyrics_open = open;
+            self.lyrics_transition_from = self.lyrics_transition;
+            self.lyrics_transition_start = Some(std::time::Instant::now());
+        }
+    }
+
+    fn tick_lyrics_transition(&mut self, ctx: &egui::Context) {
+        let target = if self.lyrics_open { 1.0 } else { 0.0 };
+        if let Some(start) = self.lyrics_transition_start {
+            let raw = (start.elapsed().as_secs_f32() / 0.28).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - raw).powi(3);
+            self.lyrics_transition =
+                self.lyrics_transition_from + (target - self.lyrics_transition_from) * ease;
+            if raw < 1.0 {
+                ctx.request_repaint();
+            } else {
+                self.lyrics_transition = target;
+                self.lyrics_transition_start = None;
+            }
+        } else {
+            self.lyrics_transition = target;
+        }
+    }
+
     fn play_next(&mut self) {
+        self.lyrics_state.set_skip_direction(1);
         if self.repeat == "one" {
             if let Some(path) = self.current_path.clone() {
                 self.play_path(&path, true);
@@ -230,6 +263,7 @@ impl FlacBoxApp {
     }
 
     fn play_prev(&mut self) {
+        self.lyrics_state.set_skip_direction(-1);
         let snap = self.audio.snapshot();
         if snap.position_ms > 3_000 {
             let _ = self.audio.seek(0);
@@ -407,15 +441,15 @@ impl FlacBoxApp {
                 self.play_next();
             } else if i.key_pressed(Key::P) {
                 self.play_prev();
-            } else if i.key_pressed(Key::L) {
-                self.lyrics_open = !self.lyrics_open;
+            } else if i.key_pressed(Key::C) {
+                self.set_lyrics_open(!self.lyrics_open);
             } else if i.key_pressed(Key::Q) {
                 self.up_next_open = !self.up_next_open;
             } else if i.key_pressed(Key::Escape) {
                 if self.up_next_open {
                     self.up_next_open = false;
                 } else if self.lyrics_open {
-                    self.lyrics_open = false;
+                    self.set_lyrics_open(false);
                 }
             } else if i.key_pressed(Key::ArrowRight) {
                 let snap = self.audio.snapshot();
@@ -469,6 +503,7 @@ impl eframe::App for FlacBoxApp {
         self.poll_background();
         self.poll_media_keys();
         self.handle_shortcuts(ctx);
+        self.tick_lyrics_transition(ctx);
         self.handle_edge_resize(ctx);
 
         let snap = self.audio.snapshot();
@@ -600,7 +635,7 @@ impl eframe::App for FlacBoxApp {
             });
 
         // 3. Top 36px Window-Chrome Drag & Double-Click + Bottom-Center Floating Pill
-        if !self.lyrics_open {
+        if !self.lyrics_open || self.lyrics_transition < 0.995 {
             let screen = ctx.screen_rect();
             let content_rect = egui::Rect::from_min_max(
                 egui::Pos2::new(screen.min.x + 220.0, screen.min.y),
@@ -670,6 +705,7 @@ impl eframe::App for FlacBoxApp {
         let lyrics_action = render_lyrics_overlay(
             ctx,
             self.lyrics_open,
+            self.lyrics_transition,
             &mut self.lyrics_state,
             current_for_lyrics,
             up_next_track,
@@ -728,14 +764,14 @@ impl eframe::App for FlacBoxApp {
                     let _ = self.audio.set_volume(v);
                     self.persisted.volume = Some(v);
                 }
-                TransportAction::ToggleLyrics => self.lyrics_open = !self.lyrics_open,
+                TransportAction::ToggleLyrics => self.set_lyrics_open(!self.lyrics_open),
                 TransportAction::ToggleQueue => self.up_next_open = !self.up_next_open,
             }
         }
 
         if let Some(act) = lyrics_action {
             match act {
-                LyricsAction::Close => self.lyrics_open = false,
+                LyricsAction::Close => self.set_lyrics_open(false),
                 LyricsAction::TogglePlay => self.toggle_play_or_start(),
                 LyricsAction::Prev => self.play_prev(),
                 LyricsAction::Next => self.play_next(),
@@ -832,7 +868,7 @@ impl eframe::App for FlacBoxApp {
                 ViewAction::SeekMs(ms) => {
                     let _ = self.audio.seek(ms);
                 }
-                ViewAction::OpenLyrics => self.lyrics_open = true,
+                ViewAction::OpenLyrics => self.set_lyrics_open(true),
                 ViewAction::SetBitPerfect { enabled, mode } => {
                     self.bit_perfect = enabled;
                     if let Some(m) = mode {

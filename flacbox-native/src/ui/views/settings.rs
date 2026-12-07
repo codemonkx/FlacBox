@@ -31,28 +31,44 @@ pub fn render_settings_view(
 ) -> Option<ViewAction> {
     let mut action = None;
 
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let avail_w = ui.available_width();
-            let col_w = (avail_w - 48.0).clamp(360.0, 640.0);
-            let side_pad = ((avail_w - col_w) * 0.5).max(24.0);
+    let avail_w = ui.available_width();
+    let total_w = (avail_w - 48.0).clamp(580.0, 1020.0);
+    let side_pad = ((avail_w - total_w) * 0.5).max(24.0);
+    let col_gap = 16.0_f32;
+    let left_w = ((total_w - col_gap) * 0.54).floor();
+    let right_w = (total_w - col_gap - left_w).max(260.0);
 
-            ui.add_space(28.0);
+    ui.add_space(24.0);
+    ui.horizontal(|ui| {
+        ui.add_space(side_pad);
+        ui.vertical(|ui| {
+            ui.set_width(total_w);
+
+            // Header row: Settings (24px Bold #FFFFFF) + right-aligned subtitle
             ui.horizontal(|ui| {
-                ui.add_space(side_pad);
-                ui.vertical(|ui| {
-                    ui.set_width(col_w);
-
+                ui.label(
+                    RichText::new("Settings")
+                        .size(24.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new("Settings")
-                            .size(theme::TEXT_PAGE)
-                            .strong()
-                            .color(theme::INK),
+                        RichText::new("FlacBox v0.1.0 · Pure-Rust Bit-Perfect Player")
+                            .size(theme::TEXT_META)
+                            .color(Color32::from_rgba_unmultiplied(255, 255, 255, 115)),
                     );
-                    ui.add_space(20.0);
+                });
+            });
+            ui.add_space(16.0);
 
-                    // Section 1 — Audio Output
+            // Two-column bento layout
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = col_gap;
+
+                // Left Column (54%): Audio Output Card
+                ui.vertical(|ui| {
+                    ui.set_width(left_w);
                     section_header(ui, "Audio Output");
                     grouped_surface(ui, |ui| {
                         // Row 1: Bit-Perfect Mode
@@ -74,7 +90,7 @@ pub fn render_settings_view(
 
                         // Row 2: Output Backend
                         ui.horizontal(|ui| {
-                            ui.set_height(34.0);
+                            ui.set_height(32.0);
                             ui.label(
                                 RichText::new("Output Backend")
                                     .size(theme::TEXT_BODY)
@@ -99,7 +115,7 @@ pub fn render_settings_view(
 
                         // Row 3: Output Device
                         ui.horizontal(|ui| {
-                            ui.set_height(32.0);
+                            ui.set_height(30.0);
                             ui.label(
                                 RichText::new("Output Device")
                                     .size(theme::TEXT_BODY)
@@ -108,10 +124,9 @@ pub fn render_settings_view(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let dev_label =
-                                        selected_device.unwrap_or("System Default");
+                                    let dev_label = selected_device.unwrap_or("System Default");
                                     egui::ComboBox::from_id_salt("settings_output_device")
-                                        .width((col_w * 0.46).clamp(170.0, 290.0))
+                                        .width((left_w * 0.48).clamp(160.0, 260.0))
                                         .selected_text(dev_label)
                                         .show_ui(ui, |ui| {
                                             if ui
@@ -124,8 +139,7 @@ pub fn render_settings_view(
                                                 action = Some(ViewAction::SetOutputDevice(None));
                                             }
                                             for dev in devices {
-                                                let is_sel =
-                                                    selected_device == Some(dev.as_str());
+                                                let is_sel = selected_device == Some(dev.as_str());
                                                 if ui.selectable_label(is_sel, dev).clicked() {
                                                     action = Some(ViewAction::SetOutputDevice(
                                                         Some(dev.clone()),
@@ -158,7 +172,7 @@ pub fn render_settings_view(
 
                         hairline_divider(ui);
 
-                        // Footer row: inline status
+                        // Live Telemetry Row
                         let khz = snap.sample_rate.unwrap_or(44_100) as f32 / 1000.0;
                         let bd = snap.bit_depth.unwrap_or(16);
                         let status_text = format!(
@@ -166,7 +180,7 @@ pub fn render_settings_view(
                             khz, bd, snap.underruns
                         );
                         ui.horizontal(|ui| {
-                            ui.set_height(24.0);
+                            ui.set_height(22.0);
                             ui.spacing_mut().item_spacing.x = 7.0;
                             let (dot_rect, _) =
                                 ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
@@ -182,18 +196,21 @@ pub fn render_settings_view(
                             ui.label(
                                 RichText::new(status_text)
                                     .size(theme::TEXT_META)
-                                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 115)),
+                                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 128)),
                             );
                         });
                     });
+                });
 
-                    ui.add_space(22.0);
+                // Right Column (46%): Music Library Card + Compact Shortcuts Card
+                ui.vertical(|ui| {
+                    ui.set_width(right_w);
 
-                    // Section 2 — Music Library
+                    // Top Card: Music Library
                     section_header(ui, "Music Library");
                     grouped_surface(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.set_height(30.0);
+                            ui.set_height(28.0);
                             ui.label(
                                 RichText::new(format!(
                                     "{track_count} tracks · {album_count} albums"
@@ -208,10 +225,10 @@ pub fn render_settings_view(
                                     if pill_action_btn(ui, "Rescan") {
                                         action = Some(ViewAction::RescanLibrary);
                                     }
-                                    if pill_action_btn(ui, "+ Add Files") {
+                                    if pill_action_btn(ui, "+ Files") {
                                         action = Some(ViewAction::ImportFiles);
                                     }
-                                    if pill_action_btn(ui, "+ Add Folder") {
+                                    if pill_action_btn(ui, "+ Folder") {
                                         action = Some(ViewAction::ImportFolder);
                                     }
                                 },
@@ -222,47 +239,22 @@ pub fn render_settings_view(
 
                         if watched_folders.is_empty() {
                             ui.label(
-                                RichText::new("No watched folders yet. Add a folder to sync local music.")
-                                    .size(theme::TEXT_META)
-                                    .color(theme::INK_FAINT),
+                                RichText::new(
+                                    "No watched folders yet. Add a folder to sync local music.",
+                                )
+                                .size(theme::TEXT_META)
+                                .color(theme::INK_FAINT),
                             );
-                        } else {
-                            let total = watched_folders.len();
-                            for (idx, folder) in watched_folders.iter().enumerate() {
-                                let row_resp = ui.horizontal(|ui| {
-                                    ui.set_height(28.0);
-                                    paint_folder_icon(ui);
-                                    ui.add_space(4.0);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(folder)
-                                                .size(theme::TEXT_META)
-                                                .color(theme::INK_DIM),
-                                        )
-                                        .truncate(),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let row_hovered = ui.rect_contains_pointer(
-                                                egui::Rect::from_min_size(
-                                                    ui.min_rect().min - egui::vec2(400.0, 4.0),
-                                                    egui::vec2(480.0, 28.0),
-                                                ),
-                                            );
-                                            if hover_remove_link(ui, row_hovered) {
-                                                action = Some(ViewAction::RemoveWatchedFolder(
-                                                    folder.clone(),
-                                                ));
-                                            }
-                                        },
-                                    );
+                        } else if watched_folders.len() > 4 {
+                            egui::ScrollArea::vertical()
+                                .id_salt("watched_folders_mini")
+                                .max_height(116.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    render_watched_folders_list(ui, watched_folders, &mut action);
                                 });
-                                let _ = row_resp;
-                                if idx + 1 < total {
-                                    hairline_divider_tight(ui);
-                                }
-                            }
+                        } else {
+                            render_watched_folders_list(ui, watched_folders, &mut action);
                         }
 
                         hairline_divider(ui);
@@ -278,56 +270,89 @@ pub fn render_settings_view(
                         });
                     });
 
-                    ui.add_space(22.0);
+                    ui.add_space(16.0);
 
-                    // Section 3 — Shortcuts & Version
-                    section_header(ui, "Shortcuts");
+                    // Bottom Card: Keyboard Shortcuts (compact 2x3 grid)
+                    section_header(ui, "Keyboard Shortcuts");
                     grouped_surface(ui, |ui| {
-                        let shortcuts = [
-                            ("Play / Pause", "Space"),
-                            ("Next / Previous Track", "N / P"),
-                            ("Seek -5s / +5s", "← / →"),
-                            ("Toggle Full-Screen Lyrics", "L"),
-                            ("Toggle Up Next Popover", "Q"),
-                            ("Close Up Next or Lyrics", "Esc"),
+                        let rows = [
+                            (("Play/Pause", "Space"), ("Next/Prev", "N / P")),
+                            (("Seek ±5s", "← / →"), ("Lyrics", "L")),
+                            (("Up Next", "Q"), ("Close", "Esc")),
                         ];
-                        let total = shortcuts.len();
-                        for (idx, (desc, key)) in shortcuts.into_iter().enumerate() {
+                        let cell_gap = 16.0_f32;
+                        let cell_w = ((ui.available_width() - cell_gap) * 0.5).max(110.0);
+                        for (idx, (left_item, right_item)) in rows.into_iter().enumerate() {
                             ui.horizontal(|ui| {
-                                ui.set_height(26.0);
-                                ui.label(
-                                    RichText::new(desc)
-                                        .size(theme::TEXT_BODY)
-                                        .color(theme::INK_DIM),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        keycap_badge(ui, key);
-                                    },
-                                );
+                                ui.spacing_mut().item_spacing.x = cell_gap;
+                                shortcut_grid_cell(ui, cell_w, left_item.0, left_item.1);
+                                shortcut_grid_cell(ui, cell_w, right_item.0, right_item.1);
                             });
-                            if idx + 1 < total {
+                            if idx + 1 < 3 {
                                 hairline_divider_tight(ui);
                             }
                         }
                     });
-
-                    ui.add_space(18.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new("FlacBox v0.1.0")
-                                .size(theme::TEXT_META)
-                                .color(Color32::from_rgba_unmultiplied(255, 255, 255, 95)),
-                        );
-                    });
-
-                    ui.add_space(96.0);
                 });
             });
+
+            ui.add_space(86.0);
         });
+    });
 
     action
+}
+
+fn render_watched_folders_list(
+    ui: &mut egui::Ui,
+    watched_folders: &[String],
+    action: &mut Option<ViewAction>,
+) {
+    let total = watched_folders.len();
+    for (idx, folder) in watched_folders.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.set_height(26.0);
+            paint_folder_icon(ui);
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(folder)
+                        .size(theme::TEXT_META)
+                        .color(theme::INK_DIM),
+                )
+                .truncate(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let row_hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
+                    ui.min_rect().min - egui::vec2(320.0, 4.0),
+                    egui::vec2(400.0, 26.0),
+                ));
+                if hover_remove_link(ui, row_hovered) {
+                    *action = Some(ViewAction::RemoveWatchedFolder(folder.clone()));
+                }
+            });
+        });
+        if idx + 1 < total {
+            hairline_divider_tight(ui);
+        }
+    }
+}
+
+fn shortcut_grid_cell(ui: &mut egui::Ui, width: f32, label: &str, key: &str) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 26.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(
+                RichText::new(label)
+                    .size(theme::TEXT_META)
+                    .color(theme::INK_DIM),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                keycap_badge(ui, key);
+            });
+        },
+    );
 }
 
 fn section_header(ui: &mut egui::Ui, title: &str) {
@@ -345,9 +370,9 @@ fn grouped_surface(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) 
         .fill(surface_fill())
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(16, 12))
+        .inner_margin(Margin::same(16))
         .show(ui, |ui| {
-            ui.set_min_width((ui.available_width() - 2.0).max(320.0));
+            ui.set_min_width((ui.available_width() - 2.0).max(240.0));
             add_contents(ui);
         });
 }

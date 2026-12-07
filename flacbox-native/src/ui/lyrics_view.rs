@@ -142,6 +142,7 @@ pub fn render_lyrics_overlay(
     shuffle: bool,
     repeat: &str,
     queue_open: bool,
+    active_cover: Option<&egui::TextureHandle>,
     covers: &mut CoverTextureCache,
 ) -> Option<LyricsAction> {
     let frame_start = std::time::Instant::now();
@@ -338,18 +339,31 @@ pub fn render_lyrics_overlay(
                         }
                     }
 
-                    // Incoming / current track cover (directional slide in)
+                    // Incoming / current track cover (directional slide in, full-res active_cover preferred)
                     if let Some(track) = current {
                         let cur_rect = scaled_art_rect.translate(egui::vec2(in_dx, 0.0));
-                        paint_track_cover_art(
-                            ui.painter(),
-                            ctx,
-                            cur_rect,
-                            track.cover_file.as_deref(),
-                            &track.art,
-                            in_alpha,
-                            covers,
-                        );
+                        if let Some(tex) = active_cover {
+                            let a = (in_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+                            if a > 0 {
+                                paint_rounded_image(
+                                    ui.painter(),
+                                    cur_rect,
+                                    tex.id(),
+                                    16.0,
+                                    Color32::from_white_alpha(a),
+                                );
+                            }
+                        } else {
+                            paint_track_cover_art(
+                                ui.painter(),
+                                ctx,
+                                cur_rect,
+                                track.cover_file.as_deref(),
+                                &track.art,
+                                in_alpha,
+                                covers,
+                            );
+                        }
                     }
 
                     ui.add_space(18.0);

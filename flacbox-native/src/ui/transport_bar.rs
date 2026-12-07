@@ -30,6 +30,7 @@ pub fn render_transport_bar(
     repeat: &str,
     lyrics_open: bool,
     queue_open: bool,
+    active_cover: Option<&egui::TextureHandle>,
     covers: &mut CoverTextureCache,
 ) -> Option<TransportAction> {
     let mut action = None;
@@ -138,7 +139,9 @@ pub fn render_transport_bar(
                 action = Some(TransportAction::ToggleLyrics);
             }
             if let Some(track) = current {
-                if let Some(cf) = track.cover_file.as_deref() {
+                if let Some(tex) = active_cover {
+                    paint_rounded_image(ui.painter(), art_rect, tex.id(), 7.0, Color32::WHITE);
+                } else if let Some(cf) = track.cover_file.as_deref() {
                     if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
                         paint_rounded_image(ui.painter(), art_rect, tex, 7.0, Color32::WHITE);
                     } else {

@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::{
-    album_art::CoverTextureCache,
+    album_art::{decode_original_cover_image, CoverTextureCache},
     lyrics_view::{render_lyrics_overlay, LyricsAction, LyricsViewState},
     sidebar::{render_sidebar, NavView, SidebarAction},
     transport_bar::{render_transport_bar, TransportAction},
@@ -43,12 +43,18 @@ enum BgEvent {
         removed_paths: Vec<String>,
     },
     Imported(Vec<ScannedTrack>),
+    ActiveCover {
+        path: String,
+        image: Option<egui::ColorImage>,
+    },
 }
 
 pub struct FlacBoxApp {
     audio: AudioEngine,
     media: DesktopMedia,
     covers: CoverTextureCache,
+    active_cover_path: Option<String>,
+    active_cover_texture: Option<egui::TextureHandle>,
     tracks: Vec<ScannedTrack>,
     albums: Vec<AlbumInfo>,
     artists: Vec<ArtistInfo>,
@@ -117,6 +123,8 @@ impl FlacBoxApp {
             audio,
             media: DesktopMedia::new(),
             covers: CoverTextureCache::new(512),
+            active_cover_path: None,
+            active_cover_texture: None,
             tracks: Vec::new(),
             albums: Vec::new(),
             artists: Vec::new(),
@@ -353,7 +361,28 @@ impl FlacBoxApp {
             .ok();
     }
 
-    fn poll_background(&mut self) {
+    fn sync_active_cover(&mut self, ctx: &egui::Context) {
+        if self.active_cover_path == self.current_path {
+            return;
+        }
+        self.active_cover_path = self.current_path.clone();
+        self.active_cover_texture = None;
+        let Some(path) = self.current_path.clone() else {
+            return;
+        };
+        let tx = self.bg_tx.clone();
+        let ctx = ctx.clone();
+        thread::Builder::new()
+            .name("flacbox-fullres-cover".to_string())
+            .spawn(move || {
+                let image = decode_original_cover_image(&path);
+                let _ = tx.send(BgEvent::ActiveCover { path, image });
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    fn poll_background(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.bg_rx.try_recv() {
             match ev {
                 BgEvent::Loaded {
@@ -415,6 +444,17 @@ impl FlacBoxApp {
                         }
                     }
                     self.rebuild_indexes();
+                }
+                BgEvent::ActiveCover { path, image } => {
+                    if self.current_path.as_deref() == Some(path.as_str()) {
+                        self.active_cover_texture = image.map(|img| {
+                            ctx.load_texture(
+                                format!("active-cover:{path}"),
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            )
+                        });
+                    }
                 }
             }
         }
@@ -500,7 +540,8 @@ impl FlacBoxApp {
 impl eframe::App for FlacBoxApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.covers.poll_uploads(ctx);
-        self.poll_background();
+        self.poll_background(ctx);
+        self.sync_active_cover(ctx);
         self.poll_media_keys();
         self.handle_shortcuts(ctx);
         self.tick_lyrics_transition(ctx);
@@ -689,6 +730,7 @@ impl eframe::App for FlacBoxApp {
                 &self.repeat,
                 self.lyrics_open,
                 self.up_next_open,
+                self.active_cover_texture.as_ref(),
                 &mut self.covers,
             );
         }
@@ -713,6 +755,7 @@ impl eframe::App for FlacBoxApp {
             self.shuffle,
             &self.repeat,
             self.up_next_open,
+            self.active_cover_texture.as_ref(),
             &mut self.covers,
         );
 

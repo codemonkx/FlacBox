@@ -456,6 +456,39 @@ fn extract_cover(
     Some(out_path.to_string_lossy().to_string())
 }
 
+/// Extract the original, unresized embedded artwork bytes (or sidecar cover image) directly from disk.
+pub fn extract_original_cover_bytes(track_path: &str) -> Option<Vec<u8>> {
+    let p = Path::new(track_path);
+    if let Ok(tagged) = lofty::read_from_path(p) {
+        let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+        if let Some(pic) = tag.and_then(|t| t.pictures().first()) {
+            return Some(pic.data().to_vec());
+        }
+    }
+    if let Some(dir) = p.parent() {
+        for name in [
+            "cover.jpg",
+            "cover.png",
+            "folder.jpg",
+            "folder.png",
+            "front.jpg",
+            "front.png",
+            "album.jpg",
+            "album.png",
+            "Cover.jpg",
+            "Folder.jpg",
+        ] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                if let Ok(bytes) = fs::read(&candidate) {
+                    return Some(bytes);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn read_sidecar_lrc(path: &Path) -> Option<String> {
     let lrc_path = path.with_extension("lrc");
     fs::read_to_string(lrc_path)

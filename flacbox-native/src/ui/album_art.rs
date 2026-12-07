@@ -221,6 +221,18 @@ fn decode_cover_file(path: &str, size: CoverSize) -> Option<ColorImage> {
     ))
 }
 
+/// Decode the original, unresized embedded or folder cover artwork directly from a track path.
+pub fn decode_original_cover_image(track_path: &str) -> Option<ColorImage> {
+    let bytes = crate::library_store::extract_original_cover_bytes(track_path)?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some(ColorImage::from_rgba_unmultiplied(
+        [w as usize, h as usize],
+        rgba.as_raw(),
+    ))
+}
+
 /// Paint a GPU texture clipped to crisp anti-aliased rounded corners via UV-mapped mesh vertices.
 pub fn paint_rounded_image(
     painter: &egui::Painter,

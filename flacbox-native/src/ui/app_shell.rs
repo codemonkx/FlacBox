@@ -751,14 +751,10 @@ impl eframe::App for FlacBoxApp {
             });
         let mut top_button_rects = vec![wc_area.response.rect.expand(4.0)];
         if self.lyrics_open {
-            // Exclude ‹ Library (left) and Lyrics / Up Next pills (right) from top-bar drag
+            // Exclude ‹ Library pill (left) from top-bar drag
             top_button_rects.push(egui::Rect::from_min_max(
                 egui::Pos2::new(screen.min.x + 24.0, screen.min.y + 8.0),
                 egui::Pos2::new(screen.min.x + 132.0, screen.min.y + 44.0),
-            ));
-            top_button_rects.push(egui::Rect::from_min_max(
-                egui::Pos2::new(screen.max.x - 260.0, screen.min.y + 8.0),
-                egui::Pos2::new(screen.max.x - 92.0, screen.min.y + 44.0),
             ));
         }
 

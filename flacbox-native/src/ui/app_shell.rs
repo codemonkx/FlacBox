@@ -82,6 +82,7 @@ pub struct FlacBoxApp {
     output_mode: OutputMode,
     use_album_gain: bool,
     importing: bool,
+    was_focused: bool,
     persisted: PersistedState,
     bg_tx: mpsc::Sender<BgEvent>,
     bg_rx: mpsc::Receiver<BgEvent>,
@@ -158,6 +159,7 @@ impl FlacBoxApp {
             output_mode: OutputMode::Shared,
             use_album_gain: false,
             importing: false,
+            was_focused: true,
             persisted: PersistedState::default(),
             bg_tx,
             bg_rx,
@@ -534,7 +536,10 @@ impl FlacBoxApp {
         });
     }
 
-    fn handle_edge_resize(&self, ctx: &egui::Context) {
+    fn handle_edge_resize(&self, ctx: &egui::Context, focus_stable: bool) {
+        if !focus_stable {
+            return;
+        }
         let screen = ctx.screen_rect();
         let border = 5.0;
         let pointer = ctx.input(|i| i.pointer.hover_pos());
@@ -572,13 +577,31 @@ impl FlacBoxApp {
 
 impl eframe::App for FlacBoxApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let (is_focused, focus_event) = ctx.input(|i| {
+            let ev = i
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(_)));
+            (i.focused, ev)
+        });
+        let focus_stable = self.was_focused && is_focused;
+        if is_focused != self.was_focused || focus_event {
+            self.up_next_open = false;
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::new("floating_pill_vol_open"), false);
+            });
+            ctx.stop_dragging();
+            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(false));
+            ctx.request_repaint();
+        }
+
         self.covers.poll_uploads(ctx);
         self.poll_background(ctx);
         self.sync_active_cover(ctx);
         self.poll_media_keys();
         self.handle_shortcuts(ctx);
         self.tick_lyrics_transition(ctx);
-        self.handle_edge_resize(ctx);
+        self.handle_edge_resize(ctx, focus_stable);
 
         let snap = self.audio.snapshot();
         if snap.ended {
@@ -812,12 +835,13 @@ impl eframe::App for FlacBoxApp {
                 in_empty_top && i.pointer.button_double_clicked(egui::PointerButton::Primary);
             (drag, dbl)
         });
-        if should_toggle_max {
+        if should_toggle_max && focus_stable {
             let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
-        } else if should_drag {
+        } else if should_drag && focus_stable {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
+        self.was_focused = is_focused;
 
         if let Some(act) = sidebar_action {
             match act {

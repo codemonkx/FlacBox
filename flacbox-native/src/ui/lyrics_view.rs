@@ -134,6 +134,7 @@ pub fn render_lyrics_overlay(
     ctx: &egui::Context,
     open: bool,
     lyrics_transition: f32,
+    pill_artwork_rect: Option<Rect>,
     state: &mut LyricsViewState,
     current: Option<&ScannedTrack>,
     up_next: Option<&ScannedTrack>,
@@ -145,7 +146,8 @@ pub fn render_lyrics_overlay(
     covers: &mut CoverTextureCache,
 ) -> Option<LyricsAction> {
     let frame_start = std::time::Instant::now();
-    let anim = lyrics_transition.clamp(0.0, 1.0);
+    let t = lyrics_transition;
+    let anim = t.clamp(0.0, 1.0);
     if !open && anim <= 0.005 {
         state.teleprompter.release_textures();
         return None;
@@ -246,8 +248,12 @@ pub fn render_lyrics_overlay(
 
     let mut action = None;
     let overlay_rect = ctx.screen_rect();
-    let left_lift_y = (1.0 - anim) * 24.0;
-    let right_lift_y = (1.0 - anim) * 16.0;
+    let bg_alpha = (t / 0.85).clamp(0.0, 1.0);
+    let controls_t = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
+    let controls_dy = 16.0 * (1.0 - controls_t);
+    let lyrics_t = ((t - 0.35) / 0.65).clamp(0.0, 1.0);
+    let lyrics_dx = 24.0 * (1.0 - lyrics_t);
+    let lyrics_dy = 8.0 * (1.0 - lyrics_t);
 
     egui::Area::new(egui::Id::new("lyrics_fullscreen_overlay"))
         .order(Order::Foreground)
@@ -257,8 +263,8 @@ pub fn render_lyrics_overlay(
             ui.set_min_size(overlay_rect.size());
             ui.set_max_size(overlay_rect.size());
 
-            // Full-bleed dominant album-art color wash backdrop
-            paint_color_wash_backdrop(ui.painter(), overlay_rect, glow1, glow2, anim);
+            // Full-bleed dominant album-art color wash backdrop (fades in across t: 0.0 -> 0.85)
+            paint_color_wash_backdrop(ui.painter(), overlay_rect, glow1, glow2, bg_alpha);
 
             // Floating Top Bar (< Library on top-left; global traffic lights on top-right)
             let top_rect = Rect::from_min_size(
@@ -270,6 +276,7 @@ pub fn render_lyrics_overlay(
                 Pos2::new(top_rect.max.x - 96.0, top_rect.min.y + 42.0),
             );
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_inner), |ui| {
+                ui.set_opacity(controls_t);
                 ui.horizontal_centered(|ui| {
                     if pill_btn(ui, "‹ Library", false) {
                         action = Some(LyricsAction::Close);
@@ -288,78 +295,89 @@ pub fn render_lyrics_overlay(
             let right_rect =
                 Rect::from_min_max(Pos2::new(left_rect.max.x, body_rect.min.y), body_rect.max);
 
-            // Left Column: Large 420-450px Album Art + Controls (with gentle lift + scale)
-            let left_col_rect = left_rect.translate(egui::vec2(0.0, left_lift_y));
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left_col_rect), |ui| {
-                ui.vertical_centered(|ui| {
-                    let art_size = (left_rect.width() - 68.0)
-                        .min(left_rect.height() - 236.0)
-                        .clamp(280.0, 444.0);
-                    let top_pad = ((left_rect.height() - (art_size + 216.0)) * 0.5).max(8.0);
-                    ui.add_space(top_pad);
+            // Left Column: Shared-Element Hero Cover Morph + Staggered Controls
+            let art_size = (left_rect.width() - 68.0)
+                .min(left_rect.height() - 236.0)
+                .clamp(280.0, 444.0);
+            let top_pad = ((left_rect.height() - (art_size + 216.0)) * 0.5).max(8.0);
+            let target_art_rect = Rect::from_min_size(
+                Pos2::new(
+                    left_rect.center().x - art_size * 0.5,
+                    left_rect.min.y + top_pad,
+                ),
+                egui::vec2(art_size, art_size),
+            );
+            let hero_rect = if let Some(src) = pill_artwork_rect {
+                lerp_rect(src, target_art_rect, t)
+            } else {
+                target_art_rect
+            };
+            let hero_radius = 7.0 + (14.0 - 7.0) * anim;
+            let hero_painter = ui.painter().with_clip_rect(overlay_rect);
 
-                    let (art_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(art_size, art_size), Sense::hover());
-                    let scale = 0.95 + 0.05 * anim;
-                    let scaled_art_rect =
-                        Rect::from_center_size(art_rect.center(), art_rect.size() * scale);
+            // Soft, wide radial ambient glow behind the morphing artwork
+            paint_radial_glow(
+                &hero_painter,
+                hero_rect.center(),
+                hero_rect.width() * 0.78,
+                glow1.gamma_multiply(bg_alpha * 0.25),
+            );
 
-                    // Soft, wide radial ambient glow behind the artwork
-                    paint_radial_glow(
-                        ui.painter(),
-                        scaled_art_rect.center(),
-                        art_size * 0.78 * scale,
-                        glow1.gamma_multiply(anim * 0.25),
+            // Outgoing track cover (directional slide out)
+            if slide_ease < 1.0 {
+                if let Some(prev) = state.prev_snapshot.as_ref() {
+                    let prev_rect = hero_rect.translate(egui::vec2(out_dx, 0.0));
+                    paint_track_cover_art(
+                        &hero_painter,
+                        ctx,
+                        prev_rect,
+                        prev.cover_file.as_deref(),
+                        &prev.art,
+                        (1.0 - slide_ease),
+                        hero_radius,
+                        covers,
                     );
+                }
+            }
 
-                    // Outgoing track cover (directional slide out)
-                    if slide_ease < 1.0 {
-                        if let Some(prev) = state.prev_snapshot.as_ref() {
-                            let prev_rect = scaled_art_rect.translate(egui::vec2(out_dx, 0.0));
-                            paint_track_cover_art(
-                                ui.painter(),
-                                ctx,
-                                prev_rect,
-                                prev.cover_file.as_deref(),
-                                &prev.art,
-                                out_alpha,
-                                covers,
-                            );
-                        }
+            // Incoming / current track cover (hero morph from pill_artwork_rect -> target_art_rect)
+            if let Some(track) = current {
+                let cur_rect = hero_rect.translate(egui::vec2(in_dx, 0.0));
+                if let Some(tex) = active_cover {
+                    let a = (slide_ease.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    if a > 0 {
+                        paint_rounded_image(
+                            &hero_painter,
+                            cur_rect,
+                            tex.id(),
+                            hero_radius,
+                            Color32::from_white_alpha(a),
+                        );
                     }
+                } else {
+                    paint_track_cover_art(
+                        &hero_painter,
+                        ctx,
+                        cur_rect,
+                        track.cover_file.as_deref(),
+                        &track.art,
+                        slide_ease,
+                        hero_radius,
+                        covers,
+                    );
+                }
+            }
 
-                    // Incoming / current track cover (directional slide in, full-res active_cover preferred)
-                    if let Some(track) = current {
-                        let cur_rect = scaled_art_rect.translate(egui::vec2(in_dx, 0.0));
-                        if let Some(tex) = active_cover {
-                            let a = (in_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-                            if a > 0 {
-                                paint_rounded_image(
-                                    ui.painter(),
-                                    cur_rect,
-                                    tex.id(),
-                                    16.0,
-                                    Color32::from_white_alpha(a),
-                                );
-                            }
-                        } else {
-                            paint_track_cover_art(
-                                ui.painter(),
-                                ctx,
-                                cur_rect,
-                                track.cover_file.as_deref(),
-                                &track.art,
-                                in_alpha,
-                                covers,
-                            );
-                        }
-                    }
-
-                    ui.add_space(18.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(art_size, 210.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
+            let controls_rect = Rect::from_min_size(
+                Pos2::new(target_art_rect.min.x, target_art_rect.max.y + 18.0 + controls_dy),
+                egui::vec2(art_size, 210.0),
+            );
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(controls_rect), |ui| {
+                ui.set_opacity(controls_t);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(art_size, 210.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
                             if let Some(track) = current {
                                 // Track Header + Translucent Circular Action Pills (Favorite + More)
                                 ui.horizontal(|ui| {
@@ -375,7 +393,7 @@ pub fn render_lyrics_overlay(
                                                 &prev.title,
                                                 &prev.artist,
                                                 &prev.album,
-                                                out_alpha,
+                                                out_alpha * controls_t,
                                             );
                                         }
                                     }
@@ -385,7 +403,7 @@ pub fn render_lyrics_overlay(
                                         &track.title,
                                         &track.artist,
                                         &track.album,
-                                        in_alpha,
+                                        in_alpha * controls_t,
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -536,13 +554,12 @@ pub fn render_lyrics_overlay(
                             }
                         },
                     );
-                });
             });
 
-            // Right Column: Smooth Apple Music / Figcraft Teleprompter (with gentle lift)
+            // Right Column: Smooth Apple Music / Figcraft Teleprompter (staggered cascade)
             let stage_rect = right_rect
                 .shrink2(egui::vec2(24.0, 12.0))
-                .translate(egui::vec2(0.0, right_lift_y));
+                .translate(egui::vec2(lyrics_dx, lyrics_dy));
 
             let has_synced = state
                 .cached_lyrics
@@ -550,6 +567,7 @@ pub fn render_lyrics_overlay(
                 .is_some_and(|l| l.sync != LyricSync::None);
 
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(stage_rect), |ui| {
+                ui.set_opacity(lyrics_t);
                 // Expand left clip boundary slightly so scaled 34px active text and its
                 // soft outer glow never touch or get sliced by the clip edge.
                 ui.set_clip_rect(Rect::from_min_max(
@@ -1767,6 +1785,14 @@ fn apply_vertical_edge_fade(
     });
 }
 
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    let mix = |x: f32, y: f32| x + (y - x) * t;
+    Rect::from_min_max(
+        Pos2::new(mix(a.min.x, b.min.x), mix(a.min.y, b.min.y)),
+        Pos2::new(mix(a.max.x, b.max.x), mix(a.max.y, b.max.y)),
+    )
+}
+
 fn lerp_color32(a: Color32, b: Color32, t: f32) -> Color32 {
     let mix = |x: u8, y: u8| -> u8 {
         (x as f32 + (y as f32 - x as f32) * t)
@@ -1788,6 +1814,7 @@ fn paint_track_cover_art(
     cover_file: Option<&str>,
     art_variant: &str,
     alpha: f32,
+    rounding: f32,
     covers: &mut CoverTextureCache,
 ) {
     let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -1796,11 +1823,11 @@ fn paint_track_cover_art(
     }
     if let Some(cf) = cover_file {
         if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Full720) {
-            paint_rounded_image(painter, rect, tex, 16.0, Color32::from_white_alpha(a));
+            paint_rounded_image(painter, rect, tex, rounding, Color32::from_white_alpha(a));
             return;
         }
     }
-    paint_art_variant(painter, rect, ArtVariant::from_str(art_variant), 16.0);
+    paint_art_variant(painter, rect, ArtVariant::from_str(art_variant), rounding);
 }
 
 fn paint_track_header_text(

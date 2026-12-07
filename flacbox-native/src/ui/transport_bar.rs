@@ -29,11 +29,15 @@ pub fn render_transport_bar(
     shuffle: bool,
     repeat: &str,
     lyrics_open: bool,
+    lyrics_transition: f32,
     queue_open: bool,
     active_cover: Option<&egui::TextureHandle>,
     covers: &mut CoverTextureCache,
+    out_art_rect: &mut Option<Rect>,
 ) -> Option<TransportAction> {
     let mut action = None;
+    let pill_fade = (1.0 - (lyrics_transition / 0.4).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    let pill_y_off = 22.0 * (1.0 - pill_fade);
 
     let pill_w = (content_rect.width() - 48.0).clamp(480.0, 620.0);
     let pill_h = 54.0_f32;
@@ -48,12 +52,28 @@ pub fn render_transport_bar(
 
     egui::Area::new(egui::Id::new("floating_player_pill"))
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_BOTTOM, egui::vec2(sidebar_w * 0.5, -18.0))
+        .interactable(lyrics_transition <= 0.02)
+        .anchor(
+            Align2::CENTER_BOTTOM,
+            egui::vec2(sidebar_w * 0.5, -18.0 + pill_y_off),
+        )
         .show(ctx, |ui| {
+            ui.set_opacity(pill_fade);
             Frame::NONE.show(ui, |ui| {
                 let (pill_rect, _) =
                     ui.allocate_exact_size(egui::vec2(pill_w, pill_h), Sense::hover());
                 actual_pill_rect = pill_rect;
+                if pill_fade <= 0.005 {
+                    let inner = pill_rect.shrink2(egui::vec2(14.0, 6.0));
+                    let left_w = 138.0_f32;
+                    let center_min_x = inner.min.x + left_w + 10.0;
+                    let resting_art = Rect::from_min_size(
+                        Pos2::new(center_min_x, inner.center().y - 19.0 - pill_y_off),
+                        egui::vec2(38.0, 38.0),
+                    );
+                    *out_art_rect = Some(resting_art);
+                    return;
+                }
 
             // Soft ambient drop shadow beneath the floating pill
             for (expand_x, y_off, alpha) in [
@@ -131,6 +151,7 @@ pub fn render_transport_bar(
                 Pos2::new(center_rect.min.x, center_rect.center().y - 19.0),
                 egui::vec2(38.0, 38.0),
             );
+            *out_art_rect = Some(art_rect.translate(egui::vec2(0.0, -pill_y_off)));
             let art_resp = ui.interact(art_rect, ui.id().with("pill_art_lyrics"), Sense::click());
             if art_resp.hovered() && current.is_some() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -138,12 +159,21 @@ pub fn render_transport_bar(
             if art_resp.clicked() && current.is_some() {
                 action = Some(TransportAction::ToggleLyrics);
             }
-            if let Some(track) = current {
-                if let Some(tex) = active_cover {
-                    paint_rounded_image(ui.painter(), art_rect, tex.id(), 7.0, Color32::WHITE);
-                } else if let Some(cf) = track.cover_file.as_deref() {
-                    if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
-                        paint_rounded_image(ui.painter(), art_rect, tex, 7.0, Color32::WHITE);
+            if lyrics_transition <= 0.02 {
+                if let Some(track) = current {
+                    if let Some(tex) = active_cover {
+                        paint_rounded_image(ui.painter(), art_rect, tex.id(), 7.0, Color32::WHITE);
+                    } else if let Some(cf) = track.cover_file.as_deref() {
+                        if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
+                            paint_rounded_image(ui.painter(), art_rect, tex, 7.0, Color32::WHITE);
+                        } else {
+                            paint_art_variant(
+                                ui.painter(),
+                                art_rect,
+                                ArtVariant::from_str(&track.art),
+                                7.0,
+                            );
+                        }
                     } else {
                         paint_art_variant(
                             ui.painter(),
@@ -153,15 +183,8 @@ pub fn render_transport_bar(
                         );
                     }
                 } else {
-                    paint_art_variant(
-                        ui.painter(),
-                        art_rect,
-                        ArtVariant::from_str(&track.art),
-                        7.0,
-                    );
+                    ui.painter().rect_filled(art_rect, 7.0, theme::RAISED);
                 }
-            } else {
-                ui.painter().rect_filled(art_rect, 7.0, theme::RAISED);
             }
 
             let text_left = art_rect.max.x + 10.0;

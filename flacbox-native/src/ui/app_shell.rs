@@ -71,6 +71,7 @@ pub struct FlacBoxApp {
     lyrics_transition: f32,
     lyrics_transition_from: f32,
     lyrics_transition_start: Option<std::time::Instant>,
+    pill_artwork_rect: Option<egui::Rect>,
     lyrics_state: LyricsViewState,
     up_next_open: bool,
     search: String,
@@ -141,6 +142,7 @@ impl FlacBoxApp {
             lyrics_transition: 0.0,
             lyrics_transition_from: 0.0,
             lyrics_transition_start: None,
+            pill_artwork_rect: None,
             lyrics_state: LyricsViewState::default(),
             up_next_open: false,
             search: String::new(),
@@ -221,8 +223,20 @@ impl FlacBoxApp {
     fn tick_lyrics_transition(&mut self, ctx: &egui::Context) {
         let target = if self.lyrics_open { 1.0 } else { 0.0 };
         if let Some(start) = self.lyrics_transition_start {
-            let raw = (start.elapsed().as_secs_f32() / 0.28).clamp(0.0, 1.0);
-            let ease = 1.0 - (1.0 - raw).powi(3);
+            let opening = target > 0.5;
+            let duration = if opening { 0.36 } else { 0.30 };
+            let raw = (start.elapsed().as_secs_f32() / duration).clamp(0.0, 1.0);
+            let ease = if opening {
+                if raw >= 1.0 {
+                    1.0
+                } else {
+                    1.0 - (-4.6 * raw).exp()
+                        * (raw * std::f32::consts::PI * 1.35).cos()
+                        * (1.0 - raw)
+                }
+            } else {
+                1.0 - (1.0 - raw).powi(3)
+            };
             self.lyrics_transition =
                 self.lyrics_transition_from + (target - self.lyrics_transition_from) * ease;
             if raw < 1.0 {
@@ -695,9 +709,11 @@ impl eframe::App for FlacBoxApp {
                 self.shuffle,
                 &self.repeat,
                 self.lyrics_open,
+                self.lyrics_transition,
                 self.up_next_open,
                 self.active_cover_texture.as_ref(),
                 &mut self.covers,
+                &mut self.pill_artwork_rect,
             );
         }
 
@@ -714,6 +730,7 @@ impl eframe::App for FlacBoxApp {
             ctx,
             self.lyrics_open,
             self.lyrics_transition,
+            self.pill_artwork_rect,
             &mut self.lyrics_state,
             current_for_lyrics,
             up_next_track,

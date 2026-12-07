@@ -175,10 +175,16 @@ impl FlacBoxApp {
     }
 
     fn play_path(&mut self, path: &str, autoplay: bool) {
-        if let Some(prev) = self.current_path.take() {
-            if prev != path {
-                self.history.insert(0, prev);
-                self.history.truncate(30);
+        self.play_path_internal(path, autoplay, true);
+    }
+
+    fn play_path_internal(&mut self, path: &str, autoplay: bool, record_history: bool) {
+        if record_history {
+            if let Some(prev) = self.current_path.take() {
+                if prev != path {
+                    self.history.insert(0, prev);
+                    self.history.truncate(30);
+                }
             }
         }
         self.current_path = Some(path.to_string());
@@ -291,21 +297,25 @@ impl FlacBoxApp {
             let _ = self.audio.seek(0);
             return;
         }
-        if let Some(prev) = self.history.first().cloned() {
-            self.history.remove(0);
-            self.play_path(&prev, true);
+        if self.shuffle && !self.history.is_empty() {
+            let prev = self.history.remove(0);
+            self.play_path_internal(&prev, true, false);
             return;
         }
         if let Some(cur) = self.current_path.as_deref() {
             if let Some(pos) = self.tracks.iter().position(|t| t.path == cur) {
                 let prev_idx = if pos > 0 {
-                    pos - 1
+                    Some(pos - 1)
+                } else if self.repeat == "all" && !self.tracks.is_empty() {
+                    Some(self.tracks.len() - 1)
                 } else {
-                    self.tracks.len().saturating_sub(1)
+                    None
                 };
-                if let Some(t) = self.tracks.get(prev_idx) {
-                    let path = t.path.clone();
-                    self.play_path(&path, true);
+                if let Some(idx) = prev_idx {
+                    let path = self.tracks[idx].path.clone();
+                    self.play_path_internal(&path, true, false);
+                } else {
+                    let _ = self.audio.seek(0);
                 }
             }
         }

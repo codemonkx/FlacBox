@@ -747,13 +747,13 @@ fn crimson_tinted_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
     let font = egui::FontId::proportional(11.5);
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font.clone(), TOGGLE_CRIMSON);
-    let w = galley.size().x + 20.0;
+        .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
+    let w = galley.size().x + 22.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
     let fill = if resp.hovered() {
-        Color32::from_rgba_unmultiplied(250, 45, 72, 68)
+        Color32::from_rgb(0xFF, 0x3D, 0x56)
     } else {
-        Color32::from_rgba_unmultiplied(250, 45, 72, 46)
+        TOGGLE_CRIMSON
     };
     ui.painter()
         .rect_filled(rect, CornerRadius::same(255), fill);
@@ -762,7 +762,7 @@ fn crimson_tinted_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
         egui::Align2::CENTER_CENTER,
         label,
         font,
-        TOGGLE_CRIMSON,
+        Color32::WHITE,
     );
     resp.clicked()
 }
@@ -799,19 +799,25 @@ fn shortcut_cell(ui: &mut egui::Ui, width: f32, key: &str, desc: &str) {
                     .color(Color32::from_rgba_unmultiplied(255, 255, 255, 185)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 18))
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(8, 3))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(key)
-                                .size(11.0)
-                                .strong()
-                                .color(Color32::WHITE),
-                        );
-                    });
+                let font = egui::FontId::proportional(11.0);
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(key.to_string(), font.clone(), Color32::WHITE);
+                let badge_w = (galley.size().x + 16.0).max(28.0);
+                let (badge_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(badge_w, 20.0), Sense::hover());
+                ui.painter().rect_filled(
+                    badge_rect,
+                    CornerRadius::same(6),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                );
+                ui.painter().text(
+                    badge_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    key,
+                    font,
+                    Color32::WHITE,
+                );
             });
         },
     );

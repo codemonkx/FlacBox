@@ -5,23 +5,31 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
 pkill -x flacbox || true
-npm run tauri build -- --no-bundle
+pkill -x flacbox-native || true
 
-BIN_SRC="$ROOT_DIR/src-tauri/target/release/flacbox"
-ICON_SRC="$ROOT_DIR/src-tauri/icons/128x128.png"
+cargo build --release --manifest-path flacbox-native/Cargo.toml
+
+BIN_SRC="$ROOT_DIR/flacbox-native/target/release/flacbox-native"
+if [ -x "$ROOT_DIR/flacbox-native/target/release/flacbox" ]; then
+  BIN_SRC="$ROOT_DIR/flacbox-native/target/release/flacbox"
+fi
+
+ICON_SRC="$ROOT_DIR/src-tauri/icons/128x128@2x.png"
+if [ ! -f "$ICON_SRC" ]; then
+  ICON_SRC="$ROOT_DIR/src-tauri/icons/icon.png"
+fi
+
 LOCAL_BIN="$HOME/.local/bin/flacbox"
-LOCAL_ICON="$HOME/.local/share/icons/hicolor/128x128/apps/flacbox.png"
+LOCAL_ICON="$HOME/.local/share/icons/hicolor/256x256/apps/flacbox.png"
 DESKTOP_DIR="$HOME/.local/share/applications"
 DESKTOP_FILE="$DESKTOP_DIR/flacbox.desktop"
 
-install -Dm755 "$BIN_SRC" "$LOCAL_BIN"
-
-if [ -e /usr/local/bin/flacbox ]; then
-  if [ -w /usr/local/bin/flacbox ]; then
-    install -Dm755 "$BIN_SRC" /usr/local/bin/flacbox
-  elif command -v sudo >/dev/null 2>&1; then
-    sudo install -Dm755 "$BIN_SRC" /usr/local/bin/flacbox
-  fi
+if [ -w /usr/local/bin ]; then
+  install -Dm755 "$BIN_SRC" /usr/local/bin/flacbox
+  INSTALL_BIN="/usr/local/bin/flacbox"
+else
+  install -Dm755 "$BIN_SRC" "$LOCAL_BIN"
+  INSTALL_BIN="$LOCAL_BIN"
 fi
 
 install -Dm644 "$ICON_SRC" "$LOCAL_ICON"
@@ -30,7 +38,8 @@ mkdir -p "$DESKTOP_DIR"
 cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Name=FlacBox
-Exec=$LOCAL_BIN
+Comment=Pure-Rust Bit-Perfect Audio Player
+Exec=flacbox %U
 Icon=flacbox
 Type=Application
 Categories=AudioVideo;Audio;Player;
@@ -41,5 +50,6 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$DESKTOP_DIR"
 fi
 
-echo "Installed FlacBox to $LOCAL_BIN"
-
+echo "Installed FlacBox to $INSTALL_BIN"
+echo "Installed icon to $LOCAL_ICON"
+echo "Wrote desktop entry to $DESKTOP_FILE"

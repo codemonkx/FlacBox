@@ -485,15 +485,16 @@ impl FlacBoxApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let wants_kb = ctx.wants_keyboard_input();
         let focus_search = ctx.input(|i| {
             (i.modifiers.ctrl && i.key_pressed(Key::F))
-                || (!ctx.wants_keyboard_input() && i.key_pressed(Key::Slash))
+                || (!wants_kb && i.key_pressed(Key::Slash))
         });
         if focus_search {
             ctx.memory_mut(|m| m.request_focus(egui::Id::new("sidebar_search_input")));
             return;
         }
-        if ctx.wants_keyboard_input() {
+        if wants_kb {
             return;
         }
         ctx.input(|i| {

@@ -5,14 +5,18 @@ use crate::bitperfect::OutputMode;
 
 use super::ViewAction;
 
-const CARD_BG: Color32 = Color32::from_rgb(36, 36, 41);
+const CARD_BG: Color32 = Color32::from_rgb(35, 35, 40);
 const TOGGLE_CRIMSON: Color32 = Color32::from_rgb(0xFA, 0x2D, 0x48);
 const TOGGLE_OFF_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x3D);
 const STATUS_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
-const ROW_H: f32 = 46.0;
+const TOP_ROW_H: f32 = 54.0;
+const BOTTOM_CARD_H: f32 = 132.0;
 
 fn label_section() -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, 115)
+}
+fn sub_text() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 110)
 }
 fn hairline_col() -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, 14)
@@ -49,10 +53,10 @@ pub fn render_settings_view(
     let mut show_badges = ui.ctx().data(|d| d.get_temp::<bool>(badges_id)).unwrap_or(true);
 
     let avail_w = ui.available_width();
-    let total_w = (avail_w - 48.0).clamp(640.0, 960.0);
-    let side_pad = ((avail_w - total_w) * 0.5).max(24.0);
-    let col_gap = 20.0_f32;
-    let col_w = ((total_w - col_gap) * 0.5).floor();
+    let total_w = (avail_w - 96.0).clamp(640.0, 1360.0);
+    let side_pad = ((avail_w - total_w) * 0.5).max(48.0);
+    let gap = 24.0_f32;
+    let col_w = ((total_w - gap) * 0.5).floor();
 
     ui.add_space(28.0);
     ui.horizontal(|ui| {
@@ -60,36 +64,48 @@ pub fn render_settings_view(
         ui.vertical(|ui| {
             ui.set_width(total_w);
 
-            // Header
+            // Full-width Title Bar
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Settings")
-                        .size(26.0)
+                        .size(28.0)
                         .strong()
                         .color(Color32::WHITE),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("FlacBox v0.1.0 · Pure-Rust")
-                            .size(12.5)
-                            .color(label_section()),
-                    );
+                    Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(255))
+                        .inner_margin(Margin::symmetric(12, 5))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("FlacBox v0.1.0 · Pure-Rust ALSA Engine")
+                                    .size(12.0)
+                                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 150)),
+                            );
+                        });
                 });
             });
-            ui.add_space(22.0);
+            ui.add_space(20.0);
 
-            // Equal-Height Top Grid (5 uniform 46px rows = 230px per card)
+            // Top Row: AUDIO & PLAYBACK (left) + LIBRARY & METADATA (right)
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = col_gap;
+                ui.spacing_mut().item_spacing.x = gap;
 
-                // Left Column: AUDIO & PLAYBACK
+                // Top-Left Card: AUDIO & PLAYBACK
                 ui.vertical(|ui| {
                     ui.set_width(col_w);
                     quiet_section_label(ui, "AUDIO & PLAYBACK");
-                    flat_card(ui, col_w, |ui| {
+                    bento_card(ui, col_w, None, |ui| {
                         // Row 1: Output Backend
-                        card_row(ui, |ui| {
-                            row_title(ui, "Output Backend", false);
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Output Backend",
+                                "Direct hardware path or system mixer",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -137,8 +153,13 @@ pub fn render_settings_view(
                         inset_divider(ui);
 
                         // Row 2: Output Device
-                        card_row(ui, |ui| {
-                            row_title(ui, "Output Device", false);
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Output Device",
+                                "Target DAC or audio interface",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -176,8 +197,13 @@ pub fn render_settings_view(
                         inset_divider(ui);
 
                         // Row 3: Bit-Perfect Exclusive Mode
-                        card_row(ui, |ui| {
-                            row_title(ui, "Bit-Perfect Exclusive Mode", false);
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Bit-Perfect Exclusive Mode",
+                                "Lock hardware sample rate & bypass resampling",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -206,8 +232,13 @@ pub fn render_settings_view(
                         } else {
                             "Track Mode"
                         };
-                        card_row(ui, |ui| {
-                            row_title(ui, "ReplayGain Normalization", bit_perfect);
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "ReplayGain Normalization",
+                                "Volume leveling; auto-bypassed in Bit-Perfect",
+                                bit_perfect,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -252,13 +283,17 @@ pub fn render_settings_view(
 
                         inset_divider(ui);
 
-                        // Row 5: Hardware Stream
+                        // Row 5: Active Hardware Stream
                         let khz = snap.sample_rate.unwrap_or(44_100) as f32 / 1000.0;
                         let bd = snap.bit_depth.unwrap_or(16);
                         let stream_str =
                             format!("{:.1} kHz · {}-bit · {} Underruns", khz, bd, snap.underruns);
-                        card_row(ui, |ui| {
-                            row_title(ui, "Hardware Stream", false);
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            ui.label(
+                                RichText::new("Active Hardware Stream")
+                                    .size(13.0)
+                                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 235)),
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -267,7 +302,7 @@ pub fn render_settings_view(
                                         RichText::new(stream_str)
                                             .size(12.5)
                                             .color(Color32::from_rgba_unmultiplied(
-                                                255, 255, 255, 140,
+                                                255, 255, 255, 145,
                                             )),
                                     );
                                     let (dot_rect, _) = ui.allocate_exact_size(
@@ -285,33 +320,27 @@ pub fn render_settings_view(
                     });
                 });
 
-                // Right Column: LIBRARY & METADATA
+                // Top-Right Card: LIBRARY & METADATA
                 ui.vertical(|ui| {
                     ui.set_width(col_w);
                     quiet_section_label(ui, "LIBRARY & METADATA");
-                    flat_card(ui, col_w, |ui| {
-                        // Row 1: Local Library
-                        card_row(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.add_space(7.0);
-                                row_title(ui, "Local Library", false);
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{track_count} tracks · {album_count} albums"
-                                    ))
-                                    .size(11.5)
-                                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 115)),
-                                );
-                            });
+                    bento_card(ui, col_w, None, |ui| {
+                        // Row 1: Local Music Collection
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Local Music Collection",
+                                &format!("{track_count} tracks · {album_count} albums indexed"),
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    if flat_pill_btn(ui, "+ Files") {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    if flat_pill_btn(ui, "+ Add Files") {
                                         action = Some(ViewAction::ImportFiles);
                                     }
-                                    if flat_pill_btn(ui, "+ Folder") {
+                                    if crimson_tinted_pill_btn(ui, "+ Add Folder") {
                                         action = Some(ViewAction::ImportFolder);
                                     }
                                 },
@@ -320,27 +349,15 @@ pub fn render_settings_view(
 
                         inset_divider(ui);
 
-                        // Row 2: Watched Folder
-                        card_row(ui, |ui| {
+                        // Row 2: Watched Directory
+                        bento_row(ui, TOP_ROW_H, |ui| {
                             if let Some(first) = watched_folders.first() {
                                 let label_str = if watched_folders.len() > 1 {
                                     format!("{first} (+{})", watched_folders.len() - 1)
                                 } else {
                                     first.clone()
                                 };
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.add_space(7.0);
-                                    row_title(ui, "Watched Folder", false);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(label_str).size(11.5).color(
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 115),
-                                            ),
-                                        )
-                                        .truncate(),
-                                    );
-                                });
+                                row_title_sub(ui, "Watched Directory", &label_str, false);
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -352,27 +369,25 @@ pub fn render_settings_view(
                                     },
                                 );
                             } else {
-                                row_title(ui, "Watched Folder", false);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new("None configured")
-                                                .size(12.5)
-                                                .color(Color32::from_rgba_unmultiplied(
-                                                    255, 255, 255, 95,
-                                                )),
-                                        );
-                                    },
+                                row_title_sub(
+                                    ui,
+                                    "Watched Directory",
+                                    "No watched folders configured",
+                                    false,
                                 );
                             }
                         });
 
                         inset_divider(ui);
 
-                        // Row 3: Supported Formats
-                        card_row(ui, |ui| {
-                            row_title(ui, "Supported Formats", false);
+                        // Row 3: Supported Audio Codecs
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Supported Audio Codecs",
+                                "Native bit-accurate decoding",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -380,7 +395,7 @@ pub fn render_settings_view(
                                         RichText::new("FLAC · ALAC · WAV · AIFF · MP3 · AAC")
                                             .size(12.0)
                                             .color(Color32::from_rgba_unmultiplied(
-                                                255, 255, 255, 128,
+                                                255, 255, 255, 130,
                                             )),
                                     );
                                 },
@@ -390,8 +405,13 @@ pub fn render_settings_view(
                         inset_divider(ui);
 
                         // Row 4: Library Index
-                        card_row(ui, |ui| {
-                            row_title(ui, "Library Index", false);
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Library Index",
+                                "Scan folders for new or updated tracks",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -404,13 +424,18 @@ pub fn render_settings_view(
 
                         inset_divider(ui);
 
-                        // Row 5: Cache & Missing Files
-                        card_row(ui, |ui| {
-                            row_title(ui, "Cache & Missing Files", false);
+                        // Row 5: Database & Artwork Cache
+                        bento_row(ui, TOP_ROW_H, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Database & Artwork Cache",
+                                "Clean missing files or refresh covers",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.spacing_mut().item_spacing.x = 8.0;
                                     if flat_pill_btn(ui, "Rebuild") {
                                         action = Some(ViewAction::ClearCoverCache);
                                     }
@@ -424,25 +449,28 @@ pub fn render_settings_view(
                 });
             });
 
-            ui.add_space(20.0);
+            ui.add_space(gap);
 
-            // Bottom INTERFACE Card
-            quiet_section_label(ui, "INTERFACE");
-            flat_card(ui, total_w, |ui| {
-                let cell_w = ((total_w - 1.0) * 0.5).floor();
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    // Left preference cell
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(cell_w, ROW_H),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add_space(16.0);
-                            row_title(ui, "Dynamic Mesh Background in Lyrics", false);
+            // Bottom Row: APPEARANCE & BEHAVIOR (left) + KEYBOARD SHORTCUTS (right)
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+
+                // Bottom-Left Card: APPEARANCE & BEHAVIOR
+                ui.vertical(|ui| {
+                    ui.set_width(col_w);
+                    quiet_section_label(ui, "APPEARANCE & BEHAVIOR");
+                    bento_card(ui, col_w, Some(BOTTOM_CARD_H), |ui| {
+                        let row_h = (BOTTOM_CARD_H - 1.0) * 0.5;
+                        bento_row(ui, row_h, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Dynamic Mesh Background in Lyrics",
+                                "Ambient album-art color wash in full-screen Lyrics",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.add_space(16.0);
                                     if crimson_toggle_pill(
                                         ui,
                                         "settings_toggle_mesh",
@@ -455,31 +483,20 @@ pub fn render_settings_view(
                                     }
                                 },
                             );
-                        },
-                    );
+                        });
 
-                    // 1px vertical hairline divider
-                    let (div_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(1.0, ROW_H), Sense::hover());
-                    ui.painter().line_segment(
-                        [
-                            Pos2::new(div_rect.center().x, div_rect.min.y + 10.0),
-                            Pos2::new(div_rect.center().x, div_rect.max.y - 10.0),
-                        ],
-                        Stroke::new(1.0_f32, hairline_col()),
-                    );
+                        inset_divider(ui);
 
-                    // Right preference cell
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(cell_w, ROW_H),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add_space(16.0);
-                            row_title(ui, "Show Audio Codec Badges in Lists", false);
+                        bento_row(ui, row_h, |ui| {
+                            row_title_sub(
+                                ui,
+                                "Show Audio Codec Badges in Lists",
+                                "Display Hi-Res / Bit-Depth badges on albums & tracks",
+                                false,
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.add_space(16.0);
                                     if crimson_toggle_pill(
                                         ui,
                                         "settings_toggle_badges",
@@ -492,53 +509,39 @@ pub fn render_settings_view(
                                     }
                                 },
                             );
-                        },
-                    );
+                        });
+                    });
+                });
+
+                // Bottom-Right Card: KEYBOARD SHORTCUTS (2x3 grid inside matching #232328 card)
+                ui.vertical(|ui| {
+                    ui.set_width(col_w);
+                    quiet_section_label(ui, "KEYBOARD SHORTCUTS");
+                    bento_card(ui, col_w, Some(BOTTOM_CARD_H), |ui| {
+                        let grid_rows = [
+                            (("Space", "Play / Pause"), ("N / P", "Next / Previous")),
+                            (("← / →", "Seek ±5s"), ("C", "Full-Screen Lyrics")),
+                            (("Q", "Up Next Queue"), ("Esc", "Close Overlay")),
+                        ];
+                        let sc_row_h = ((BOTTOM_CARD_H - 2.0) / 3.0).floor();
+                        let cell_gap = 20.0_f32;
+                        let cell_w = ((col_w - 32.0 - cell_gap) * 0.5).max(130.0);
+
+                        for (idx, (left_sc, right_sc)) in grid_rows.into_iter().enumerate() {
+                            bento_row(ui, sc_row_h, |ui| {
+                                ui.spacing_mut().item_spacing.x = cell_gap;
+                                shortcut_cell(ui, cell_w, left_sc.0, left_sc.1);
+                                shortcut_cell(ui, cell_w, right_sc.0, right_sc.1);
+                            });
+                            if idx + 1 < 3 {
+                                inset_divider(ui);
+                            }
+                        }
+                    });
                 });
             });
 
-            ui.add_space(18.0);
-
-            // Quiet borderless single-row SHORTCUTS strip
-            quiet_section_label(ui, "SHORTCUTS");
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.x = 12.0;
-                for (idx, (key, desc)) in [
-                    ("Space", "Play/Pause"),
-                    ("N / P", "Next/Prev"),
-                    ("← / →", "Seek"),
-                    ("C", "Lyrics"),
-                    ("Q", "Up Next"),
-                    ("Esc", "Close"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if idx > 0 {
-                        ui.label(RichText::new("·").size(12.0).color(label_section()));
-                    }
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(5))
-                            .inner_margin(Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(key)
-                                        .size(11.0)
-                                        .strong()
-                                        .color(Color32::from_rgba_unmultiplied(255, 255, 255, 185)),
-                                );
-                            });
-                        ui.label(RichText::new(desc).size(11.5).color(label_section()));
-                    });
-                }
-            });
-
-            ui.add_space(84.0);
+            ui.add_space(88.0);
         });
     });
 
@@ -567,23 +570,31 @@ fn quiet_section_label(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
 }
 
-fn flat_card(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
+fn bento_card(
+    ui: &mut egui::Ui,
+    width: f32,
+    fixed_height: Option<f32>,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
     Frame::new()
         .fill(CARD_BG)
         .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.set_width(width);
+            if let Some(h) = fixed_height {
+                ui.set_min_height(h);
+            }
             ui.spacing_mut().item_spacing.y = 0.0;
             add_contents(ui);
         });
 }
 
-fn card_row(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+fn bento_row(ui: &mut egui::Ui, height: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
     let w = ui.available_width();
     ui.allocate_ui_with_layout(
-        egui::vec2(w, ROW_H),
+        egui::vec2(w, height),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.add_space(16.0);
@@ -605,16 +616,32 @@ fn inset_divider(ui: &mut egui::Ui) {
     );
 }
 
-fn row_title(ui: &mut egui::Ui, text: &str, dimmed: bool) {
-    ui.label(
-        RichText::new(text)
-            .size(13.0)
-            .color(if dimmed {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 110)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 235)
-            }),
-    );
+fn row_title_sub(ui: &mut egui::Ui, title: &str, subtitle: &str, dimmed: bool) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add_space(9.0);
+        ui.label(
+            RichText::new(title)
+                .size(13.0)
+                .color(if dimmed {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 110)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 235)
+                }),
+        );
+        ui.add(
+            egui::Label::new(
+                RichText::new(subtitle)
+                    .size(11.5)
+                    .color(if dimmed {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 80)
+                    } else {
+                        sub_text()
+                    }),
+            )
+            .truncate(),
+        );
+    });
 }
 
 fn clean_selector(
@@ -627,7 +654,7 @@ fn clean_selector(
     let text_col = if dimmed {
         Color32::from_rgba_unmultiplied(255, 255, 255, 85)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 166)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 175)
     };
     ui.scope(|ui| {
         let v = ui.visuals_mut();
@@ -651,7 +678,7 @@ fn clean_selector(
 }
 
 fn crimson_toggle_pill(ui: &mut egui::Ui, id_salt: &str, on: bool, dimmed: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 22.0), Sense::click());
     let anim_t = ui.ctx().animate_bool_responsive(ui.id().with(id_salt), on);
 
     let on_col = if dimmed {
@@ -695,8 +722,8 @@ fn flat_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
-    let w = galley.size().x + 18.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 24.0), Sense::click());
+    let w = galley.size().x + 20.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
     ui.painter().rect_filled(
         rect,
         CornerRadius::same(255),
@@ -716,13 +743,37 @@ fn flat_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
     resp.clicked()
 }
 
+fn crimson_tinted_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
+    let font = egui::FontId::proportional(11.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), TOGGLE_CRIMSON);
+    let w = galley.size().x + 20.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
+    let fill = if resp.hovered() {
+        Color32::from_rgba_unmultiplied(250, 45, 72, 68)
+    } else {
+        Color32::from_rgba_unmultiplied(250, 45, 72, 46)
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(255), fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        TOGGLE_CRIMSON,
+    );
+    resp.clicked()
+}
+
 fn subtle_remove_link(ui: &mut egui::Ui) -> bool {
     let font = egui::FontId::proportional(12.0);
     let galley = ui
         .painter()
         .layout_no_wrap("Remove".to_string(), font.clone(), Color32::WHITE);
-    let w = galley.size().x + 10.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
+    let w = galley.size().x + 12.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 24.0), Sense::click());
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -731,8 +782,37 @@ fn subtle_remove_link(ui: &mut egui::Ui) -> bool {
         if resp.hovered() {
             Color32::WHITE
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 125)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 130)
         },
     );
     resp.clicked()
+}
+
+fn shortcut_cell(ui: &mut egui::Ui, width: f32, key: &str, desc: &str) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 28.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(
+                RichText::new(desc)
+                    .size(12.5)
+                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 185)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+                    .stroke(Stroke::NONE)
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(key)
+                                .size(11.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                    });
+            });
+        },
+    );
 }

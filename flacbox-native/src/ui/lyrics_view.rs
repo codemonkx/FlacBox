@@ -289,9 +289,12 @@ pub fn render_lyrics_overlay(
                 Pos2::new(overlay_rect.min.x, top_rect.max.y),
                 Pos2::new(overlay_rect.max.x, overlay_rect.max.y - 42.0),
             );
+            let shift_x = 48.0_f32;
             let left_w = (body_rect.width() * (5.0 / 12.0)).round();
-            let left_rect =
-                Rect::from_min_size(body_rect.min, egui::vec2(left_w, body_rect.height()));
+            let left_rect = Rect::from_min_size(
+                Pos2::new(body_rect.min.x + shift_x, body_rect.min.y),
+                egui::vec2(left_w, body_rect.height()),
+            );
             let right_rect =
                 Rect::from_min_max(Pos2::new(left_rect.max.x, body_rect.min.y), body_rect.max);
 

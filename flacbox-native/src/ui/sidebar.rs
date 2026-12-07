@@ -68,6 +68,7 @@ pub fn render_sidebar(
                 let search_resp = ui.add_sized(
                     egui::vec2(text_w, 16.0),
                     egui::TextEdit::singleline(search)
+                        .id(egui::Id::new("sidebar_search_input"))
                         .frame(false)
                         .hint_text("Search"),
                 );

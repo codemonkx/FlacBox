@@ -9,8 +9,9 @@ const CARD_BG: Color32 = Color32::from_rgb(35, 35, 40);
 const TOGGLE_CRIMSON: Color32 = Color32::from_rgb(0xFA, 0x2D, 0x48);
 const TOGGLE_OFF_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x3D);
 const STATUS_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
-const TOP_ROW_H: f32 = 54.0;
-const BOTTOM_CARD_H: f32 = 132.0;
+const DESTRUCTIVE_RED: Color32 = Color32::from_rgb(0xFF, 0x45, 0x3A);
+const TOP_ROW_H: f32 = 58.0;
+const BOTTOM_CARD_H: f32 = 138.0;
 
 fn label_section() -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, 115)
@@ -53,18 +54,21 @@ pub fn render_settings_view(
     let mut show_badges = ui.ctx().data(|d| d.get_temp::<bool>(badges_id)).unwrap_or(true);
 
     let avail_w = ui.available_width();
+    let avail_h = ui.available_height();
     let total_w = (avail_w - 96.0).clamp(640.0, 1360.0);
     let side_pad = ((avail_w - total_w) * 0.5).max(48.0);
     let gap = 24.0_f32;
     let col_w = ((total_w - gap) * 0.5).floor();
+    let content_h = 564.0_f32;
+    let extra_top = ((avail_h - 36.0 - 88.0 - content_h) * 0.5).max(0.0);
 
-    ui.add_space(28.0);
+    ui.add_space(36.0 + extra_top);
     ui.horizontal(|ui| {
         ui.add_space(side_pad);
         ui.vertical(|ui| {
             ui.set_width(total_w);
 
-            // Full-width Title Bar
+            // Full-width Title Bar (clean borderless metadata text on right)
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Settings")
@@ -73,18 +77,11 @@ pub fn render_settings_view(
                         .color(Color32::WHITE),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(255))
-                        .inner_margin(Margin::symmetric(12, 5))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("FlacBox v0.1.0 · Pure-Rust ALSA Engine")
-                                    .size(12.0)
-                                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 150)),
-                            );
-                        });
+                    ui.label(
+                        RichText::new("FlacBox v0.1.0 · Pure-Rust ALSA Engine")
+                            .size(12.5)
+                            .color(Color32::from_rgba_unmultiplied(255, 255, 255, 107)),
+                    );
                 });
             });
             ui.add_space(20.0);
@@ -224,8 +221,10 @@ pub fn render_settings_view(
 
                         inset_divider(ui);
 
-                        // Row 4: ReplayGain Normalization
-                        let rg_label = if rg_off {
+                        // Row 4: ReplayGain Normalization (dimmed with Bypassed when Bit-Perfect is ON)
+                        let rg_label = if bit_perfect {
+                            "Bypassed"
+                        } else if rg_off {
                             "Off"
                         } else if use_album_gain {
                             "Album Mode"
@@ -242,41 +241,60 @@ pub fn render_settings_view(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    clean_selector(
-                                        ui,
-                                        "settings_replaygain_mode",
-                                        rg_label,
-                                        bit_perfect,
-                                        |ui| {
-                                            if ui
-                                                .selectable_label(
-                                                    !rg_off && use_album_gain,
-                                                    "Album Mode",
-                                                )
-                                                .clicked()
-                                            {
-                                                rg_off = false;
-                                                ui.ctx().data_mut(|d| d.insert_temp(rg_off_id, false));
-                                                action = Some(ViewAction::SetReplayGainAlbum(true));
-                                            }
-                                            if ui
-                                                .selectable_label(
-                                                    !rg_off && !use_album_gain,
-                                                    "Track Mode",
-                                                )
-                                                .clicked()
-                                            {
-                                                rg_off = false;
-                                                ui.ctx().data_mut(|d| d.insert_temp(rg_off_id, false));
-                                                action = Some(ViewAction::SetReplayGainAlbum(false));
-                                            }
-                                            if ui.selectable_label(rg_off, "Off").clicked() {
-                                                rg_off = true;
-                                                ui.ctx().data_mut(|d| d.insert_temp(rg_off_id, true));
-                                                action = Some(ViewAction::SetReplayGainAlbum(false));
-                                            }
-                                        },
-                                    );
+                                    if bit_perfect {
+                                        ui.label(
+                                            RichText::new("Bypassed ⌄")
+                                                .size(12.5)
+                                                .color(Color32::from_rgba_unmultiplied(
+                                                    255, 255, 255, 102,
+                                                )),
+                                        );
+                                    } else {
+                                        clean_selector(
+                                            ui,
+                                            "settings_replaygain_mode",
+                                            rg_label,
+                                            false,
+                                            |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        !rg_off && use_album_gain,
+                                                        "Album Mode",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    rg_off = false;
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp(rg_off_id, false)
+                                                    });
+                                                    action =
+                                                        Some(ViewAction::SetReplayGainAlbum(true));
+                                                }
+                                                if ui
+                                                    .selectable_label(
+                                                        !rg_off && !use_album_gain,
+                                                        "Track Mode",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    rg_off = false;
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp(rg_off_id, false)
+                                                    });
+                                                    action =
+                                                        Some(ViewAction::SetReplayGainAlbum(false));
+                                                }
+                                                if ui.selectable_label(rg_off, "Off").clicked() {
+                                                    rg_off = true;
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp(rg_off_id, true)
+                                                    });
+                                                    action =
+                                                        Some(ViewAction::SetReplayGainAlbum(false));
+                                                }
+                                            },
+                                        );
+                                    }
                                 },
                             );
                         });
@@ -513,7 +531,7 @@ pub fn render_settings_view(
                     });
                 });
 
-                // Bottom-Right Card: KEYBOARD SHORTCUTS (2x3 grid inside matching #232328 card)
+                // Bottom-Right Card: KEYBOARD SHORTCUTS (2x3 grid with 1px center divider & 24px gutter)
                 ui.vertical(|ui| {
                     ui.set_width(col_w);
                     quiet_section_label(ui, "KEYBOARD SHORTCUTS");
@@ -524,13 +542,26 @@ pub fn render_settings_view(
                             (("Q", "Up Next Queue"), ("Esc", "Close Overlay")),
                         ];
                         let sc_row_h = ((BOTTOM_CARD_H - 2.0) / 3.0).floor();
-                        let cell_gap = 20.0_f32;
-                        let cell_w = ((col_w - 32.0 - cell_gap) * 0.5).max(130.0);
+                        let gutter = 24.0_f32;
+                        let cell_w = ((col_w - 32.0 - gutter - 1.0) * 0.5).max(120.0);
 
                         for (idx, (left_sc, right_sc)) in grid_rows.into_iter().enumerate() {
                             bento_row(ui, sc_row_h, |ui| {
-                                ui.spacing_mut().item_spacing.x = cell_gap;
+                                ui.spacing_mut().item_spacing.x = 0.0;
                                 shortcut_cell(ui, cell_w, left_sc.0, left_sc.1);
+                                ui.add_space(gutter * 0.5);
+                                let (vdiv, _) = ui.allocate_exact_size(
+                                    egui::vec2(1.0, sc_row_h),
+                                    Sense::hover(),
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(vdiv.center().x, vdiv.min.y + 6.0),
+                                        Pos2::new(vdiv.center().x, vdiv.max.y - 6.0),
+                                    ],
+                                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 15)),
+                                );
+                                ui.add_space(gutter * 0.5);
                                 shortcut_cell(ui, cell_w, right_sc.0, right_sc.1);
                             });
                             if idx + 1 < 3 {
@@ -619,12 +650,11 @@ fn inset_divider(ui: &mut egui::Ui) {
 fn row_title_sub(ui: &mut egui::Ui, title: &str, subtitle: &str, dimmed: bool) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add_space(9.0);
         ui.label(
             RichText::new(title)
                 .size(13.0)
                 .color(if dimmed {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 110)
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 102)
                 } else {
                     Color32::from_rgba_unmultiplied(255, 255, 255, 235)
                 }),
@@ -634,7 +664,7 @@ fn row_title_sub(ui: &mut egui::Ui, title: &str, subtitle: &str, dimmed: bool) {
                 RichText::new(subtitle)
                     .size(11.5)
                     .color(if dimmed {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 80)
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 102)
                     } else {
                         sub_text()
                     }),
@@ -723,10 +753,10 @@ fn flat_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
     let w = galley.size().x + 20.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), Sense::click());
     ui.painter().rect_filled(
         rect,
-        CornerRadius::same(255),
+        CornerRadius::same(8),
         if resp.hovered() {
             pill_bg_hover()
         } else {
@@ -749,14 +779,14 @@ fn crimson_tinted_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
     let w = galley.size().x + 22.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), Sense::click());
     let fill = if resp.hovered() {
         Color32::from_rgb(0xFF, 0x3D, 0x56)
     } else {
         TOGGLE_CRIMSON
     };
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(255), fill);
+        .rect_filled(rect, CornerRadius::same(8), fill);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -768,22 +798,25 @@ fn crimson_tinted_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
 }
 
 fn subtle_remove_link(ui: &mut egui::Ui) -> bool {
-    let font = egui::FontId::proportional(12.0);
+    let font = egui::FontId::proportional(11.5);
     let galley = ui
         .painter()
-        .layout_no_wrap("Remove".to_string(), font.clone(), Color32::WHITE);
-    let w = galley.size().x + 12.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 24.0), Sense::click());
+        .layout_no_wrap("Remove".to_string(), font.clone(), DESTRUCTIVE_RED);
+    let w = galley.size().x + 20.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), Sense::click());
+    let fill = if resp.hovered() {
+        Color32::from_rgba_unmultiplied(255, 69, 58, 56)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 69, 58, 36)
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(8), fill);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "Remove",
         font,
-        if resp.hovered() {
-            Color32::WHITE
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 130)
-        },
+        DESTRUCTIVE_RED,
     );
     resp.clicked()
 }
@@ -803,9 +836,9 @@ fn shortcut_cell(ui: &mut egui::Ui, width: f32, key: &str, desc: &str) {
                 let galley = ui
                     .painter()
                     .layout_no_wrap(key.to_string(), font.clone(), Color32::WHITE);
-                let badge_w = (galley.size().x + 16.0).max(28.0);
+                let badge_w = (galley.size().x + 16.0).max(46.0);
                 let (badge_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(badge_w, 20.0), Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(badge_w, 22.0), Sense::hover());
                 ui.painter().rect_filled(
                     badge_rect,
                     CornerRadius::same(6),

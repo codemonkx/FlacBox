@@ -17,7 +17,11 @@ pub enum ViewAction {
     PlayTrack(String),
     PlayAll { shuffle: bool },
     PlayAlbum { album: String, shuffle: bool },
-    OpenAlbum(String),
+    OpenAlbum {
+        album: String,
+        card_rect: egui::Rect,
+        cover_rect: egui::Rect,
+    },
     BackToAlbums,
     ImportFiles,
     ImportFolder,

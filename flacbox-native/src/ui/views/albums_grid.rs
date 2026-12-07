@@ -14,6 +14,7 @@ pub fn render_recently_added(
     tracks: &[ScannedTrack],
     albums: &[AlbumInfo],
     current_path: Option<&str>,
+    hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
@@ -65,7 +66,9 @@ pub fn render_recently_added(
                     ui.add_space(12.0);
 
                     let recent_albums: Vec<&AlbumInfo> = albums.iter().take(20).collect();
-                    if let Some(a) = render_album_grid_slice(ui, ctx, &recent_albums, covers) {
+                    if let Some(a) =
+                        render_album_grid_slice(ui, ctx, &recent_albums, hidden_album, covers)
+                    {
                         action = Some(a);
                     }
 
@@ -95,6 +98,7 @@ pub fn render_albums_view(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     albums: &[AlbumInfo],
+    hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
@@ -143,7 +147,14 @@ pub fn render_albums_view(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = gap;
                             for album in &albums[start..end] {
-                                if let Some(a) = render_album_card(ui, ctx, album, card_w, covers) {
+                                if let Some(a) = render_album_card(
+                                    ui,
+                                    ctx,
+                                    album,
+                                    card_w,
+                                    hidden_album,
+                                    covers,
+                                ) {
                                     action = Some(a);
                                 }
                             }
@@ -160,6 +171,7 @@ fn render_album_grid_slice(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     albums: &[&AlbumInfo],
+    hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
@@ -172,7 +184,9 @@ fn render_album_grid_slice(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for album in chunk {
-                if let Some(a) = render_album_card(ui, ctx, album, card_w, covers) {
+                if let Some(a) =
+                    render_album_card(ui, ctx, album, card_w, hidden_album, covers)
+                {
                     action = Some(a);
                 }
             }
@@ -187,11 +201,15 @@ fn render_album_card(
     ctx: &egui::Context,
     album: &AlbumInfo,
     card_w: f32,
+    hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let total_h = card_w + 42.0;
     let (card_rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, total_h), Sense::click());
     let art_rect = Rect::from_min_size(card_rect.min, egui::vec2(card_w, card_w));
+    if hidden_album == Some(album.title.as_str()) {
+        return None;
+    }
     let hovered = resp.hovered();
 
     // Soft ambient shadow on hover
@@ -315,7 +333,11 @@ fn render_album_card(
             shuffle: false,
         })
     } else if resp.clicked() {
-        Some(ViewAction::OpenAlbum(album.title.clone()))
+        Some(ViewAction::OpenAlbum {
+            album: album.title.clone(),
+            card_rect,
+            cover_rect: art_rect,
+        })
     } else {
         None
     }

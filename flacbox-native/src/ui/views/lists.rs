@@ -224,8 +224,13 @@ pub fn render_search_results(
                         let btn = egui::Button::new(format!("{} — {}", album.title, album.artist))
                             .corner_radius(CornerRadius::same(8))
                             .stroke(Stroke::new(1.0_f32, theme::LINE));
-                        if ui.add(btn).clicked() {
-                            action = Some(ViewAction::OpenAlbum(album.title.clone()));
+                        let resp = ui.add(btn);
+                        if resp.clicked() {
+                            action = Some(ViewAction::OpenAlbum {
+                                album: album.title.clone(),
+                                card_rect: resp.rect,
+                                cover_rect: resp.rect,
+                            });
                         }
                     }
                 });

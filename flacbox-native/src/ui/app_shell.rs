@@ -66,6 +66,10 @@ pub struct FlacBoxApp {
     history: Vec<String>,
     active_view: NavView,
     selected_album: Option<String>,
+    album_detail_open: bool,
+    album_detail_t: f32,
+    album_detail_from: f32,
+    album_detail_start: Option<std::time::Instant>,
     selected_artist: Option<String>,
     lyrics_open: bool,
     lyrics_transition: f32,
@@ -138,6 +142,10 @@ impl FlacBoxApp {
             history: Vec::new(),
             active_view: NavView::Recent,
             selected_album: None,
+            album_detail_open: false,
+            album_detail_t: 0.0,
+            album_detail_from: 0.0,
+            album_detail_start: None,
             selected_artist: None,
             lyrics_open: false,
             lyrics_transition: 0.0,
@@ -217,6 +225,56 @@ impl FlacBoxApp {
         } else {
             let s = self.audio.toggle();
             self.sync_media_metadata(s.playing);
+        }
+    }
+
+    fn open_album_detail(&mut self, album: String) {
+        self.selected_album = Some(album);
+        self.active_view = NavView::Albums;
+        if !self.album_detail_open {
+            self.album_detail_open = true;
+            self.album_detail_from = self.album_detail_t;
+            self.album_detail_start = Some(std::time::Instant::now());
+        }
+    }
+
+    fn close_album_detail(&mut self) {
+        if self.album_detail_open {
+            self.album_detail_open = false;
+            self.album_detail_from = self.album_detail_t;
+            self.album_detail_start = Some(std::time::Instant::now());
+        }
+    }
+
+    fn tick_album_detail_transition(&mut self, ctx: &egui::Context) {
+        let target = if self.album_detail_open { 1.0 } else { 0.0 };
+        if let Some(start) = self.album_detail_start {
+            let opening = target > 0.5;
+            let duration = if opening { 0.32 } else { 0.26 };
+            let raw = (start.elapsed().as_secs_f32() / duration).clamp(0.0, 1.0);
+            let ease = if opening {
+                1.0 - (1.0 - raw).powi(5)
+            } else if raw < 0.5 {
+                4.0 * raw * raw * raw
+            } else {
+                1.0 - (-2.0 * raw + 2.0).powi(3) / 2.0
+            };
+            self.album_detail_t =
+                self.album_detail_from + (target - self.album_detail_from) * ease;
+            if raw < 1.0 {
+                ctx.request_repaint();
+            } else {
+                self.album_detail_t = target;
+                self.album_detail_start = None;
+                if !self.album_detail_open {
+                    self.selected_album = None;
+                }
+            }
+        } else {
+            self.album_detail_t = target;
+            if !self.album_detail_open {
+                self.selected_album = None;
+            }
         }
     }
 
@@ -601,6 +659,7 @@ impl eframe::App for FlacBoxApp {
         self.poll_media_keys();
         self.handle_shortcuts(ctx);
         self.tick_lyrics_transition(ctx);
+        self.tick_album_detail_transition(ctx);
         self.handle_edge_resize(ctx, focus_stable);
 
         let snap = self.audio.snapshot();
@@ -666,29 +725,74 @@ impl eframe::App for FlacBoxApp {
                             &mut self.covers,
                         ),
                         NavView::Albums => {
-                            if let Some(album_name) = self.selected_album.as_deref() {
-                                if let Some(album) =
-                                    self.albums.iter().find(|a| a.title == album_name)
-                                {
-                                    let album_tracks: Vec<&ScannedTrack> = self
-                                        .tracks
-                                        .iter()
-                                        .filter(|t| t.album == album_name)
-                                        .collect();
-                                    render_album_detail(
-                                        ui,
-                                        ctx,
-                                        album,
-                                        &album_tracks,
-                                        cur_path,
-                                        &mut self.covers,
-                                    )
+                            let detail_active = self.selected_album.is_some()
+                                && (self.album_detail_open || self.album_detail_t > 0.005);
+                            let mut act = None;
+                            if !detail_active || self.album_detail_t < 0.995 {
+                                let panel_rect = ui.available_rect_before_wrap();
+                                if detail_active {
+                                    let scale = 1.0 - 0.06 * self.album_detail_t;
+                                    let scaled_rect = egui::Rect::from_center_size(
+                                        panel_rect.center(),
+                                        panel_rect.size() * scale,
+                                    );
+                                    ui.allocate_new_ui(
+                                        egui::UiBuilder::new().max_rect(scaled_rect),
+                                        |ui| {
+                                            ui.disable();
+                                            let _ = render_albums_view(
+                                                ui,
+                                                ctx,
+                                                &self.albums,
+                                                &mut self.covers,
+                                            );
+                                        },
+                                    );
+                                    let scrim_a =
+                                        (0.65 * self.album_detail_t * 255.0).round() as u8;
+                                    ui.painter().rect_filled(
+                                        panel_rect,
+                                        0.0,
+                                        egui::Color32::from_rgba_unmultiplied(14, 14, 18, scrim_a),
+                                    );
                                 } else {
-                                    render_albums_view(ui, ctx, &self.albums, &mut self.covers)
+                                    act = render_albums_view(ui, ctx, &self.albums, &mut self.covers);
                                 }
-                            } else {
-                                render_albums_view(ui, ctx, &self.albums, &mut self.covers)
                             }
+                            if detail_active {
+                                if let Some(album_name) = self.selected_album.as_deref() {
+                                    if let Some(album) =
+                                        self.albums.iter().find(|a| a.title == album_name)
+                                    {
+                                        let album_tracks: Vec<&ScannedTrack> = self
+                                            .tracks
+                                            .iter()
+                                            .filter(|t| t.album == album_name)
+                                            .collect();
+                                        let panel_rect = ui.max_rect();
+                                        let mut detail_act = None;
+                                        ui.allocate_new_ui(
+                                            egui::UiBuilder::new().max_rect(panel_rect),
+                                            |ui| {
+                                                detail_act = render_album_detail(
+                                                    ui,
+                                                    ctx,
+                                                    album,
+                                                    &album_tracks,
+                                                    cur_path,
+                                                    snap.playing,
+                                                    self.album_detail_t,
+                                                    &mut self.covers,
+                                                );
+                                            },
+                                        );
+                                        if detail_act.is_some() {
+                                            act = detail_act;
+                                        }
+                                    }
+                                }
+                            }
+                            act
                         }
                         NavView::Artists => render_artists_view(
                             ui,
@@ -848,6 +952,9 @@ impl eframe::App for FlacBoxApp {
                 SidebarAction::Navigate(v) => {
                     if v != NavView::Albums {
                         self.selected_album = None;
+                        self.album_detail_open = false;
+                        self.album_detail_t = 0.0;
+                        self.album_detail_start = None;
                     }
                     self.active_view = v;
                 }
@@ -962,10 +1069,9 @@ impl eframe::App for FlacBoxApp {
                     }
                 }
                 ViewAction::OpenAlbum(album) => {
-                    self.selected_album = Some(album);
-                    self.active_view = NavView::Albums;
+                    self.open_album_detail(album);
                 }
-                ViewAction::BackToAlbums => self.selected_album = None,
+                ViewAction::BackToAlbums => self.close_album_detail(),
                 ViewAction::ImportFiles => self.trigger_import(ctx, false),
                 ViewAction::ImportFolder => self.trigger_import(ctx, true),
                 ViewAction::ClearSearch => {

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+target/
+flacbox-native/target/
 src-tauri/target/
 src-tauri/gen/schemas/
 .DS_Store

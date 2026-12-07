@@ -1,0 +1,826 @@
+use std::{path::PathBuf, sync::mpsc, thread, time::Duration};
+
+use egui::{
+    CursorIcon, Frame, Key, Margin, ResizeDirection, Stroke, ViewportCommand,
+};
+
+use crate::{
+    audio::AudioEngine,
+    bitperfect::OutputMode,
+    desktop_media::{DesktopMedia, MediaCmd},
+    library_store::{
+        build_albums, build_artists, clear_cover_cache, incremental_sync, load_library,
+        load_state, prune_missing_tracks, remove_watched_folder, save_state, scan_paths,
+        AlbumInfo, ArtistInfo, PersistedState, ScannedTrack,
+    },
+};
+
+use super::{
+    album_art::CoverTextureCache,
+    lyrics_view::{render_lyrics_overlay, LyricsAction, LyricsViewState},
+    sidebar::{render_sidebar, NavView, SidebarAction},
+    theme,
+    transport_bar::{render_transport_bar, TransportAction},
+    up_next::{render_up_next_popover, UpNextAction},
+    views::{
+        album_detail::render_album_detail,
+        albums_grid::{render_albums_view, render_recently_added},
+        lists::{render_artists_view, render_search_results, render_songs_view},
+        now_playing::render_now_playing_view,
+        settings::render_settings_view,
+        welcome::render_welcome,
+        ViewAction,
+    },
+};
+
+enum BgEvent {
+    Loaded {
+        tracks: Vec<ScannedTrack>,
+        watched_folders: Vec<String>,
+        state: PersistedState,
+        devices: Vec<String>,
+    },
+    Synced {
+        new_tracks: Vec<ScannedTrack>,
+        removed_paths: Vec<String>,
+    },
+    Imported(Vec<ScannedTrack>),
+}
+
+pub struct FlacBoxApp {
+    audio: AudioEngine,
+    media: DesktopMedia,
+    covers: CoverTextureCache,
+    tracks: Vec<ScannedTrack>,
+    albums: Vec<AlbumInfo>,
+    artists: Vec<ArtistInfo>,
+    watched_folders: Vec<String>,
+    devices: Vec<String>,
+    selected_device: Option<String>,
+    current_path: Option<String>,
+    queue: Vec<String>,
+    history: Vec<String>,
+    active_view: NavView,
+    selected_album: Option<String>,
+    selected_artist: Option<String>,
+    lyrics_open: bool,
+    lyrics_state: LyricsViewState,
+    up_next_open: bool,
+    search: String,
+    shuffle: bool,
+    repeat: String,
+    autoplay: bool,
+    bit_perfect: bool,
+    output_mode: OutputMode,
+    use_album_gain: bool,
+    importing: bool,
+    persisted: PersistedState,
+    bg_tx: mpsc::Sender<BgEvent>,
+    bg_rx: mpsc::Receiver<BgEvent>,
+}
+
+impl FlacBoxApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, audio: AudioEngine) -> Self {
+        let (bg_tx, bg_rx) = mpsc::channel();
+        let startup_tx = bg_tx.clone();
+        let ctx = cc.egui_ctx.clone();
+
+        thread::Builder::new()
+            .name("flacbox-library-init".to_string())
+            .spawn(move || {
+                let lib = load_library().ok();
+                let state = load_state();
+                let devices = AudioEngine::list_devices().unwrap_or_default();
+                if let Some(data) = lib {
+                    let _ = startup_tx.send(BgEvent::Loaded {
+                        tracks: data.tracks,
+                        watched_folders: data.watched_folders,
+                        state,
+                        devices,
+                    });
+                    ctx.request_repaint();
+                }
+                if let Ok(sync) = incremental_sync() {
+                    if !sync.new_tracks.is_empty() || !sync.removed_paths.is_empty() {
+                        let _ = startup_tx.send(BgEvent::Synced {
+                            new_tracks: sync.new_tracks,
+                            removed_paths: sync.removed_paths,
+                        });
+                        ctx.request_repaint();
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            audio,
+            media: DesktopMedia::new(),
+            covers: CoverTextureCache::new(512),
+            tracks: Vec::new(),
+            albums: Vec::new(),
+            artists: Vec::new(),
+            watched_folders: Vec::new(),
+            devices: Vec::new(),
+            selected_device: None,
+            current_path: None,
+            queue: Vec::new(),
+            history: Vec::new(),
+            active_view: NavView::Recent,
+            selected_album: None,
+            selected_artist: None,
+            lyrics_open: false,
+            lyrics_state: LyricsViewState::default(),
+            up_next_open: false,
+            search: String::new(),
+            shuffle: false,
+            repeat: "off".to_string(),
+            autoplay: true,
+            bit_perfect: false,
+            output_mode: OutputMode::Shared,
+            use_album_gain: false,
+            importing: false,
+            persisted: PersistedState::default(),
+            bg_tx,
+            bg_rx,
+        }
+    }
+
+    fn rebuild_indexes(&mut self) {
+        self.albums = build_albums(&self.tracks);
+        self.artists = build_artists(&self.tracks);
+    }
+
+    fn current_track(&self) -> Option<&ScannedTrack> {
+        let path = self.current_path.as_deref()?;
+        self.tracks.iter().find(|t| t.path == path)
+    }
+
+    fn play_path(&mut self, path: &str, autoplay: bool) {
+        if let Some(prev) = self.current_path.take() {
+            if prev != path {
+                self.history.insert(0, prev);
+                self.history.truncate(30);
+            }
+        }
+        self.current_path = Some(path.to_string());
+        let _ = self.audio.open(path.to_string(), Some(0), autoplay);
+        self.persisted.last_path = Some(path.to_string());
+        let _ = save_state(&self.persisted);
+        self.sync_media_metadata(autoplay);
+    }
+
+    fn sync_media_metadata(&mut self, playing: bool) {
+        let info = self
+            .current_track()
+            .map(|t| (t.title.clone(), t.artist.clone(), t.album.clone()));
+        if let Some((title, artist, album)) = info {
+            self.media
+                .update(Some(&title), Some(&artist), Some(&album), playing);
+        } else {
+            self.media.update(None, None, None, false);
+        }
+    }
+
+    fn toggle_play_or_start(&mut self) {
+        if self.current_path.is_none() {
+            if let Some(first) = self.tracks.first() {
+                let path = first.path.clone();
+                self.play_path(&path, true);
+            }
+        } else {
+            let s = self.audio.toggle();
+            self.sync_media_metadata(s.playing);
+        }
+    }
+
+    fn play_next(&mut self) {
+        if self.repeat == "one" {
+            if let Some(path) = self.current_path.clone() {
+                self.play_path(&path, true);
+                return;
+            }
+        }
+        if !self.queue.is_empty() {
+            let next = self.queue.remove(0);
+            self.play_path(&next, true);
+            return;
+        }
+        if self.tracks.is_empty() {
+            return;
+        }
+        let next_idx = if let Some(cur) = self.current_path.as_deref() {
+            let pos = self.tracks.iter().position(|t| t.path == cur).unwrap_or(0);
+            if pos + 1 < self.tracks.len() {
+                Some(pos + 1)
+            } else if self.repeat == "all" || self.autoplay {
+                Some(0)
+            } else {
+                None
+            }
+        } else {
+            Some(0)
+        };
+        if let Some(idx) = next_idx {
+            let path = self.tracks[idx].path.clone();
+            self.play_path(&path, true);
+        }
+    }
+
+    fn play_prev(&mut self) {
+        let snap = self.audio.snapshot();
+        if snap.position_ms > 3_000 {
+            let _ = self.audio.seek(0);
+            return;
+        }
+        if let Some(prev) = self.history.first().cloned() {
+            self.history.remove(0);
+            self.play_path(&prev, true);
+            return;
+        }
+        if let Some(cur) = self.current_path.as_deref() {
+            if let Some(pos) = self.tracks.iter().position(|t| t.path == cur) {
+                let prev_idx = if pos > 0 {
+                    pos - 1
+                } else {
+                    self.tracks.len().saturating_sub(1)
+                };
+                if let Some(t) = self.tracks.get(prev_idx) {
+                    let path = t.path.clone();
+                    self.play_path(&path, true);
+                }
+            }
+        }
+    }
+
+    fn trigger_import(&mut self, ctx: &egui::Context, folder: bool) {
+        if self.importing {
+            return;
+        }
+        let paths: Vec<PathBuf> = if folder {
+            rfd::FileDialog::new()
+                .pick_folder()
+                .into_iter()
+                .collect()
+        } else {
+            rfd::FileDialog::new()
+                .add_filter(
+                    "Audio",
+                    &["flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "alac", "aiff"],
+                )
+                .pick_files()
+                .unwrap_or_default()
+        };
+        if paths.is_empty() {
+            return;
+        }
+        if folder {
+            for p in &paths {
+                let s = p.to_string_lossy().to_string();
+                if !self.watched_folders.contains(&s) {
+                    self.watched_folders.push(s);
+                }
+            }
+        }
+        self.importing = true;
+        let tx = self.bg_tx.clone();
+        let ctx = ctx.clone();
+        thread::Builder::new()
+            .name("flacbox-import".to_string())
+            .spawn(move || {
+                let scanned = scan_paths(&paths).unwrap_or_default();
+                let _ = tx.send(BgEvent::Imported(scanned));
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    fn trigger_rescan(&mut self, ctx: &egui::Context) {
+        if self.importing {
+            return;
+        }
+        self.importing = true;
+        let tx = self.bg_tx.clone();
+        let ctx = ctx.clone();
+        thread::Builder::new()
+            .name("flacbox-rescan".to_string())
+            .spawn(move || {
+                if let Ok(sync) = incremental_sync() {
+                    let _ = tx.send(BgEvent::Synced {
+                        new_tracks: sync.new_tracks,
+                        removed_paths: sync.removed_paths,
+                    });
+                }
+                let _ = tx.send(BgEvent::Imported(Vec::new()));
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    fn poll_background(&mut self) {
+        while let Ok(ev) = self.bg_rx.try_recv() {
+            match ev {
+                BgEvent::Loaded {
+                    tracks,
+                    watched_folders,
+                    state,
+                    devices,
+                } => {
+                    self.tracks = tracks;
+                    self.watched_folders = watched_folders;
+                    self.devices = devices;
+                    self.rebuild_indexes();
+                    if let Some(vol) = state.volume {
+                        let _ = self.audio.set_volume(vol);
+                    }
+                    if let Some(sh) = state.shuffle {
+                        self.shuffle = sh;
+                    }
+                    if let Some(rep) = state.repeat.as_deref() {
+                        self.repeat = rep.to_string();
+                    }
+                    if let Some(ap) = state.autoplay {
+                        self.autoplay = ap;
+                    }
+                    if let Some(dev) = state.output_device.as_ref() {
+                        self.selected_device = Some(dev.clone());
+                        let _ = self.audio.set_device(Some(dev.clone()));
+                    }
+                    if let Some(last) = state.last_path.as_deref() {
+                        if self.tracks.iter().any(|t| t.path == last) {
+                            self.current_path = Some(last.to_string());
+                            let _ = self.audio.open(last.to_string(), Some(0), false);
+                            self.sync_media_metadata(false);
+                        }
+                    } else if let Some(first) = self.tracks.first() {
+                        self.current_path = Some(first.path.clone());
+                    }
+                    self.persisted = state;
+                }
+                BgEvent::Synced {
+                    new_tracks,
+                    removed_paths,
+                } => {
+                    if !removed_paths.is_empty() {
+                        self.tracks.retain(|t| !removed_paths.contains(&t.path));
+                    }
+                    for nt in new_tracks {
+                        if !self.tracks.iter().any(|t| t.path == nt.path) {
+                            self.tracks.insert(0, nt);
+                        }
+                    }
+                    self.rebuild_indexes();
+                }
+                BgEvent::Imported(scanned) => {
+                    self.importing = false;
+                    for t in scanned {
+                        if !self.tracks.iter().any(|e| e.path == t.path) {
+                            self.tracks.insert(0, t);
+                        }
+                    }
+                    self.rebuild_indexes();
+                }
+            }
+        }
+    }
+
+    fn poll_media_keys(&mut self) {
+        for cmd in self.media.poll_commands() {
+            match cmd {
+                MediaCmd::Play | MediaCmd::Pause | MediaCmd::Toggle => self.toggle_play_or_start(),
+                MediaCmd::Next => self.play_next(),
+                MediaCmd::Prev => self.play_prev(),
+            }
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        ctx.input(|i| {
+            if i.key_pressed(Key::Space) {
+                self.toggle_play_or_start();
+            } else if i.key_pressed(Key::N) {
+                self.play_next();
+            } else if i.key_pressed(Key::P) {
+                self.play_prev();
+            } else if i.key_pressed(Key::L) {
+                self.lyrics_open = !self.lyrics_open;
+            } else if i.key_pressed(Key::Q) {
+                self.up_next_open = !self.up_next_open;
+            } else if i.key_pressed(Key::Escape) {
+                if self.up_next_open {
+                    self.up_next_open = false;
+                } else if self.lyrics_open {
+                    self.lyrics_open = false;
+                }
+            } else if i.key_pressed(Key::ArrowRight) {
+                let snap = self.audio.snapshot();
+                let _ = self.audio.seek(snap.position_ms.saturating_add(5_000));
+            } else if i.key_pressed(Key::ArrowLeft) {
+                let snap = self.audio.snapshot();
+                let _ = self.audio.seek(snap.position_ms.saturating_sub(5_000));
+            }
+        });
+    }
+
+    fn handle_edge_resize(&self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        let border = 5.0;
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let pressed = ctx.input(|i| i.pointer.primary_pressed());
+
+        let Some(pos) = pointer else {
+            return;
+        };
+
+        let left = (pos.x - screen.min.x).abs() <= border;
+        let right = (screen.max.x - pos.x).abs() <= border;
+        let top = (pos.y - screen.min.y).abs() <= border;
+        let bottom = (screen.max.y - pos.y).abs() <= border;
+
+        let dir = match (left, right, top, bottom) {
+            (true, _, true, _) => Some((ResizeDirection::NorthWest, CursorIcon::ResizeNwSe)),
+            (_, true, true, _) => Some((ResizeDirection::NorthEast, CursorIcon::ResizeNeSw)),
+            (true, _, _, true) => Some((ResizeDirection::SouthWest, CursorIcon::ResizeNeSw)),
+            (_, true, _, true) => Some((ResizeDirection::SouthEast, CursorIcon::ResizeNwSe)),
+            (true, _, _, _) => Some((ResizeDirection::West, CursorIcon::ResizeHorizontal)),
+            (_, true, _, _) => Some((ResizeDirection::East, CursorIcon::ResizeHorizontal)),
+            (_, _, true, _) => Some((ResizeDirection::North, CursorIcon::ResizeVertical)),
+            (_, _, _, true) => Some((ResizeDirection::South, CursorIcon::ResizeVertical)),
+            _ => None,
+        };
+
+        if let Some((resize_dir, cursor)) = dir {
+            ctx.set_cursor_icon(cursor);
+            if pressed {
+                ctx.send_viewport_cmd(ViewportCommand::BeginResize(resize_dir));
+            }
+        }
+    }
+}
+
+impl eframe::App for FlacBoxApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.covers.poll_uploads(ctx);
+        self.poll_background();
+        self.poll_media_keys();
+        self.handle_shortcuts(ctx);
+        self.handle_edge_resize(ctx);
+
+        let snap = self.audio.snapshot();
+        if snap.ended {
+            self.play_next();
+        }
+        if snap.playing {
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
+
+        let mut sidebar_action = None;
+        let mut transport_action = None;
+        let mut view_action = None;
+
+        // 1. Full-width 56px TopTransportBar
+        egui::TopBottomPanel::top("top_transport_bar")
+            .exact_height(56.0)
+            .frame(
+                Frame::new()
+                    .fill(theme::BAR)
+                    .stroke(Stroke::new(1.0_f32, theme::LINE))
+                    .inner_margin(Margin::same(0)),
+            )
+            .show(ctx, |ui| {
+                let current = self
+                    .current_path
+                    .as_deref()
+                    .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+                transport_action = render_transport_bar(
+                    ui,
+                    ctx,
+                    current,
+                    &snap,
+                    self.shuffle,
+                    &self.repeat,
+                    self.lyrics_open,
+                    self.up_next_open,
+                    &mut self.covers,
+                );
+            });
+
+        // 2. Fixed 220px Left SidePanel
+        egui::SidePanel::left("left_sidebar")
+            .exact_width(220.0)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(theme::SIDEBAR)
+                    .stroke(Stroke::new(1.0_f32, theme::LINE))
+                    .inner_margin(Margin::symmetric(14, 14)),
+            )
+            .show(ctx, |ui| {
+                sidebar_action =
+                    render_sidebar(ui, self.active_view, &mut self.search, self.importing);
+            });
+
+        // 3. CentralPanel consuming the remaining width (screen_width - 220px)
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(theme::CANVAS).inner_margin(Margin::same(0)))
+            .show(ctx, |ui| {
+                if self.tracks.is_empty() && self.active_view != NavView::Settings {
+                    view_action = render_welcome(ui);
+                } else {
+                    let cur_path = self.current_path.as_deref();
+                    view_action = match self.active_view {
+                        NavView::Recent => render_recently_added(
+                            ui,
+                            ctx,
+                            &self.tracks,
+                            &self.albums,
+                            cur_path,
+                            &mut self.covers,
+                        ),
+                        NavView::Albums => {
+                            if let Some(album_name) = self.selected_album.as_deref() {
+                                if let Some(album) =
+                                    self.albums.iter().find(|a| a.title == album_name)
+                                {
+                                    let album_tracks: Vec<&ScannedTrack> = self
+                                        .tracks
+                                        .iter()
+                                        .filter(|t| t.album == album_name)
+                                        .collect();
+                                    render_album_detail(
+                                        ui,
+                                        ctx,
+                                        album,
+                                        &album_tracks,
+                                        cur_path,
+                                        &mut self.covers,
+                                    )
+                                } else {
+                                    render_albums_view(ui, ctx, &self.albums, &mut self.covers)
+                                }
+                            } else {
+                                render_albums_view(ui, ctx, &self.albums, &mut self.covers)
+                            }
+                        }
+                        NavView::Artists => render_artists_view(
+                            ui,
+                            ctx,
+                            &self.artists,
+                            &self.tracks,
+                            self.selected_artist.as_deref(),
+                            cur_path,
+                            &mut self.covers,
+                        ),
+                        NavView::Songs => render_songs_view(
+                            ui,
+                            ctx,
+                            &self.tracks,
+                            cur_path,
+                            &mut self.covers,
+                        ),
+                        NavView::SearchResults => render_search_results(
+                            ui,
+                            ctx,
+                            &self.search,
+                            &self.tracks,
+                            &self.albums,
+                            cur_path,
+                            &mut self.covers,
+                        ),
+                        NavView::NowPlaying => {
+                            let current = cur_path
+                                .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+                            render_now_playing_view(ui, ctx, current, &snap, &mut self.covers)
+                        }
+                        NavView::Settings => render_settings_view(
+                            ui,
+                            &snap,
+                            self.bit_perfect,
+                            self.output_mode,
+                            self.use_album_gain,
+                            self.selected_device.as_deref(),
+                            &self.devices,
+                            &self.watched_folders,
+                            self.tracks.len(),
+                            self.albums.len(),
+                        ),
+                    };
+                }
+            });
+
+        // 4. Full-Screen LyricsView Overlay (Order::Foreground)
+        let up_next_track = self
+            .queue
+            .first()
+            .and_then(|p| self.tracks.iter().find(|t| &t.path == p));
+        let current_for_lyrics = self
+            .current_path
+            .as_deref()
+            .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+        let lyrics_action = render_lyrics_overlay(
+            ctx,
+            self.lyrics_open,
+            &mut self.lyrics_state,
+            current_for_lyrics,
+            up_next_track,
+            &snap,
+            self.shuffle,
+            &self.repeat,
+            self.up_next_open,
+            &mut self.covers,
+        );
+
+        // 5. Floating UpNextDrawer Popover (Order::Tooltip, above LyricsView & CentralPanel)
+        let current_for_queue = self
+            .current_path
+            .as_deref()
+            .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+        let up_next_action = render_up_next_popover(
+            ctx,
+            self.up_next_open,
+            current_for_queue,
+            &self.queue,
+            &self.history,
+            &self.tracks,
+            self.autoplay,
+            &mut self.covers,
+        );
+
+        if let Some(act) = sidebar_action {
+            match act {
+                SidebarAction::Navigate(v) => {
+                    if v != NavView::Albums {
+                        self.selected_album = None;
+                    }
+                    self.active_view = v;
+                }
+                SidebarAction::ImportFiles => self.trigger_import(ctx, false),
+                SidebarAction::ImportFolder => self.trigger_import(ctx, true),
+            }
+        }
+
+        if let Some(act) = transport_action {
+            match act {
+                TransportAction::TogglePlay => self.toggle_play_or_start(),
+                TransportAction::Prev => self.play_prev(),
+                TransportAction::Next => self.play_next(),
+                TransportAction::ToggleShuffle => self.shuffle = !self.shuffle,
+                TransportAction::CycleRepeat => {
+                    self.repeat = match self.repeat.as_str() {
+                        "off" => "all",
+                        "all" => "one",
+                        _ => "off",
+                    }
+                    .to_string();
+                }
+                TransportAction::SeekMs(ms) => {
+                    let _ = self.audio.seek(ms);
+                }
+                TransportAction::SetVolume(v) => {
+                    let _ = self.audio.set_volume(v);
+                    self.persisted.volume = Some(v);
+                }
+                TransportAction::ToggleLyrics => self.lyrics_open = !self.lyrics_open,
+                TransportAction::ToggleQueue => self.up_next_open = !self.up_next_open,
+            }
+        }
+
+        if let Some(act) = lyrics_action {
+            match act {
+                LyricsAction::Close => self.lyrics_open = false,
+                LyricsAction::TogglePlay => self.toggle_play_or_start(),
+                LyricsAction::Prev => self.play_prev(),
+                LyricsAction::Next => self.play_next(),
+                LyricsAction::ToggleShuffle => self.shuffle = !self.shuffle,
+                LyricsAction::CycleRepeat => {
+                    self.repeat = match self.repeat.as_str() {
+                        "off" => "all",
+                        "all" => "one",
+                        _ => "off",
+                    }
+                    .to_string();
+                }
+                LyricsAction::SeekMs(ms) => {
+                    let _ = self.audio.seek(ms);
+                }
+                LyricsAction::SetVolume(v) => {
+                    let _ = self.audio.set_volume(v);
+                    self.persisted.volume = Some(v);
+                }
+                LyricsAction::ToggleQueue => self.up_next_open = !self.up_next_open,
+            }
+        }
+
+        if let Some(act) = up_next_action {
+            match act {
+                UpNextAction::Close => self.up_next_open = false,
+                UpNextAction::ClearQueue => self.queue.clear(),
+                UpNextAction::ToggleAutoplay => {
+                    self.autoplay = !self.autoplay;
+                    self.persisted.autoplay = Some(self.autoplay);
+                    let _ = save_state(&self.persisted);
+                }
+                UpNextAction::JumpToQueueIndex(idx) => {
+                    if idx < self.queue.len() {
+                        let path = self.queue.remove(idx);
+                        self.play_path(&path, true);
+                    }
+                }
+                UpNextAction::MoveQueueItem { from, to } => {
+                    if from < self.queue.len() && to < self.queue.len() {
+                        let item = self.queue.remove(from);
+                        self.queue.insert(to, item);
+                    }
+                }
+                UpNextAction::RemoveQueueIndex(idx) => {
+                    if idx < self.queue.len() {
+                        self.queue.remove(idx);
+                    }
+                }
+                UpNextAction::PlayHistoryPath(path) => self.play_path(&path, true),
+            }
+        }
+
+        if let Some(act) = view_action {
+            match act {
+                ViewAction::PlayTrack(path) => self.play_path(&path, true),
+                ViewAction::PlayAlbum { album, shuffle } => {
+                    let album_tracks: Vec<String> = self
+                        .tracks
+                        .iter()
+                        .filter(|t| t.album == album)
+                        .map(|t| t.path.clone())
+                        .collect();
+                    if let Some(first) = album_tracks.first().cloned() {
+                        self.shuffle = shuffle;
+                        self.queue = album_tracks.into_iter().skip(1).collect();
+                        self.play_path(&first, true);
+                    }
+                }
+                ViewAction::OpenAlbum(album) => {
+                    self.selected_album = Some(album);
+                    self.active_view = NavView::Albums;
+                }
+                ViewAction::BackToAlbums => self.selected_album = None,
+                ViewAction::ImportFiles => self.trigger_import(ctx, false),
+                ViewAction::ImportFolder => self.trigger_import(ctx, true),
+                ViewAction::ClearSearch => {
+                    self.search.clear();
+                    self.active_view = NavView::Recent;
+                }
+                ViewAction::SelectArtist(artist) => self.selected_artist = Some(artist),
+                ViewAction::TogglePlay => self.toggle_play_or_start(),
+                ViewAction::PrevTrack => self.play_prev(),
+                ViewAction::NextTrack => self.play_next(),
+                ViewAction::SeekMs(ms) => {
+                    let _ = self.audio.seek(ms);
+                }
+                ViewAction::OpenLyrics => self.lyrics_open = true,
+                ViewAction::SetBitPerfect { enabled, mode } => {
+                    self.bit_perfect = enabled;
+                    if let Some(m) = mode {
+                        self.output_mode = m;
+                    } else if enabled && self.output_mode == OutputMode::Shared {
+                        #[cfg(target_os = "linux")]
+                        {
+                            self.output_mode = OutputMode::PipeWireRateMatched;
+                        }
+                        #[cfg(windows)]
+                        {
+                            self.output_mode = OutputMode::WasapiExclusive;
+                        }
+                    } else if !enabled {
+                        self.output_mode = OutputMode::Shared;
+                    }
+                    let _ = self.audio.set_bit_perfect(enabled, Some(self.output_mode));
+                }
+                ViewAction::SetOutputDevice(dev) => {
+                    self.selected_device = dev.clone();
+                    let _ = self.audio.set_device(dev.clone());
+                    self.persisted.output_device = dev;
+                    let _ = save_state(&self.persisted);
+                }
+                ViewAction::SetReplayGainAlbum(rg) => {
+                    self.use_album_gain = rg;
+                    let _ = self.audio.set_replay_gain_mode(rg);
+                }
+                ViewAction::RemoveWatchedFolder(folder) => {
+                    let _ = remove_watched_folder(&folder);
+                    self.watched_folders.retain(|f| f != &folder);
+                }
+                ViewAction::RescanLibrary => self.trigger_rescan(ctx),
+                ViewAction::PruneMissingTracks => {
+                    if let Ok(missing) = prune_missing_tracks() {
+                        self.tracks.retain(|t| !missing.contains(&t.path));
+                        self.rebuild_indexes();
+                    }
+                }
+                ViewAction::ClearCoverCache => {
+                    let _ = clear_cover_cache();
+                }
+            }
+        }
+    }
+}

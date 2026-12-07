@@ -1,21 +1,16 @@
 use std::{
-    fs::File,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-use rodio::{
-    cpal::traits::{DeviceTrait, HostTrait},
-    Decoder, OutputStream, OutputStreamHandle, Sink, Source,
-};
-use crate::symphonia_source::SymphoniaSource;
 use lofty::config::{ParseOptions, ParsingMode};
-use lofty::probe::Probe;
 use lofty::file::TaggedFileExt;
+use lofty::probe::Probe;
 use lofty::tag::ItemKey;
 use serde::Serialize;
 
+use crate::bitperfect::{list_output_devices, BitPerfectSession, OutputMode};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,17 +25,18 @@ pub struct AudioSnapshot {
     pub generation: u64,
     pub device: Option<String>,
     pub replay_gain: Option<ReplayGain>,
+    pub bit_perfect: bool,
+    pub output_mode: OutputMode,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u16>,
+    pub underruns: u64,
 }
 
 struct Inner {
-    _stream: Option<OutputStream>,
-    handle: Option<OutputStreamHandle>,
-    sink: Option<Sink>,
+    session: Option<BitPerfectSession>,
     path: Option<PathBuf>,
     duration_ms: Option<u64>,
     position_ms: u64,
-    last_tick: Option<Instant>,
-    ignore_sink_pos_until: Option<Instant>,
     playing: bool,
     volume: f32,
     error: Option<String>,
@@ -49,6 +45,8 @@ struct Inner {
     device_name: Option<String>,
     replay_gain: Option<ReplayGain>,
     use_album_gain: bool,
+    bit_perfect: bool,
+    output_mode: OutputMode,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -65,7 +63,7 @@ impl ReplayGain {
         let parse_options = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
         let tagged = Probe::open(path).ok()?.options(parse_options).read().ok()?;
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
-        
+
         let track_gain = tag
             .get_items(&ItemKey::ReplayGainTrackGain)
             .next()
@@ -86,7 +84,7 @@ impl ReplayGain {
             .next()
             .and_then(|item| item.value().text())
             .and_then(|s| s.trim().parse::<f32>().ok());
-        
+
         Some(Self {
             track_gain,
             track_peak,
@@ -94,7 +92,7 @@ impl ReplayGain {
             album_peak,
         })
     }
-    
+
     pub fn effective_gain(&self, use_album: bool) -> f32 {
         if use_album {
             self.album_gain.or(self.track_gain).unwrap_or(0.0)
@@ -102,7 +100,7 @@ impl ReplayGain {
             self.track_gain.unwrap_or(0.0)
         }
     }
-    
+
     #[allow(dead_code)]
     pub fn effective_peak(&self, use_album: bool) -> f32 {
         if use_album {
@@ -113,9 +111,6 @@ impl ReplayGain {
     }
 }
 
-// rodio::OutputStream is !Send on some platforms; access is serialized through Mutex.
-unsafe impl Send for Inner {}
-
 #[derive(Clone)]
 pub struct AudioEngine {
     inner: Arc<Mutex<Inner>>,
@@ -125,14 +120,10 @@ impl AudioEngine {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
-                _stream: None,
-                handle: None,
-                sink: None,
+                session: None,
                 path: None,
                 duration_ms: None,
                 position_ms: 0,
-                last_tick: None,
-                ignore_sink_pos_until: None,
                 playing: false,
                 volume: 0.7,
                 error: None,
@@ -141,61 +132,22 @@ impl AudioEngine {
                 device_name: None,
                 replay_gain: None,
                 use_album_gain: false,
+                bit_perfect: false,
+                output_mode: OutputMode::Shared,
             })),
         }
     }
 
-    fn ensure_stream(inner: &mut Inner) -> Result<(), String> {
-        if inner.handle.is_some() {
-            return Ok(());
-        }
-        let (stream, handle) = match inner.device_name.clone() {
-            Some(name) => {
-                let host = rodio::cpal::default_host();
-                let chosen = host.output_devices().ok().and_then(|devices| {
-                    devices.into_iter().find(|device| {
-                        device
-                            .name()
-                            .map(|candidate| candidate == name)
-                            .unwrap_or(false)
-                    })
-                });
-                match chosen {
-                    Some(device) => OutputStream::try_from_device(&device)
-                        .map_err(|e| format!("audio output unavailable ({name}): {e}"))?,
-                    None => OutputStream::try_default()
-                        .map_err(|e| format!("audio output unavailable: {e}"))?,
-                }
-            }
-            None => {
-                OutputStream::try_default().map_err(|e| format!("audio output unavailable: {e}"))?
-            }
-        };
-        inner._stream = Some(stream);
-        inner.handle = Some(handle);
-        Ok(())
-    }
-
     pub fn list_devices() -> Result<Vec<String>, String> {
-        let host = rodio::cpal::default_host();
-        let devices = host
-            .output_devices()
-            .map_err(|e| format!("cannot enumerate audio devices: {e}"))?;
-        let mut names = Vec::new();
-        for device in devices {
-            if let Ok(name) = device.name() {
-                if !name.trim().is_empty() && !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-        }
-        Ok(names)
+        Ok(list_output_devices())
     }
 
-    /// Volume the sink should output: the user's slider combined with the
-    /// track's (or album's) ReplayGain factor. Returning 1.0 when a file has no
-    /// gain tags keeps untagged music at the plain slider volume.
+    /// Volume the session should output: unity (1.0) in Bit-Perfect mode,
+    /// otherwise slider volume combined with ReplayGain.
     fn sink_volume(inner: &Inner) -> f32 {
+        if inner.bit_perfect {
+            return 1.0;
+        }
         let gain = inner
             .replay_gain
             .as_ref()
@@ -205,64 +157,28 @@ impl AudioEngine {
     }
 
     fn sync_position(inner: &mut Inner) {
-        let in_seek_grace = inner
-            .ignore_sink_pos_until
-            .is_some_and(|until| Instant::now() < until);
-        if let Some(sink) = &inner.sink {
-            if in_seek_grace {
-                if inner.playing {
-                    if let Some(tick) = inner.last_tick {
-                        let elapsed = tick.elapsed().as_millis() as u64;
-                        inner.position_ms = inner.position_ms.saturating_add(elapsed);
-                    }
-                }
-            } else {
-                inner.ignore_sink_pos_until = None;
-                let sink_pos = sink.get_pos().as_millis() as u64;
-                let sink_active = !sink.is_paused() && !sink.empty();
-                if sink_pos > 0 {
-                    inner.position_ms = sink_pos;
-                } else if inner.playing && sink_active {
-                    if let Some(tick) = inner.last_tick {
-                        let elapsed = tick.elapsed().as_millis() as u64;
-                        inner.position_ms = inner.position_ms.saturating_add(elapsed);
-                    }
-                }
-                if sink_active {
-                    inner.playing = true;
-                }
-            }
-        } else if inner.playing {
-            if let Some(tick) = inner.last_tick {
-                let elapsed = tick.elapsed().as_millis() as u64;
-                inner.position_ms = inner.position_ms.saturating_add(elapsed);
-            }
-        }
-        if inner.playing {
-            inner.last_tick = Some(Instant::now());
-        }
-
-        let ended_by_sink = inner.sink.as_ref().is_some_and(|sink| sink.empty());
-        if let Some(dur) = inner.duration_ms {
-            if !in_seek_grace && inner.playing && (inner.position_ms >= dur || ended_by_sink) {
-                inner.position_ms = dur;
+        if let Some(session) = &inner.session {
+            inner.position_ms = session.position_ms();
+            if session.is_ended() {
                 inner.playing = false;
-                inner.last_tick = None;
                 inner.ended = true;
-            } else if !inner.playing && ended_by_sink && inner.position_ms > 0 && !inner.ended {
-                inner.position_ms = inner.position_ms.min(dur);
+                if let Some(dur) = inner.duration_ms {
+                    inner.position_ms = dur;
+                }
             }
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn default_device_name() -> Option<String> {
-        let host = rodio::cpal::default_host();
-        host.default_output_device().and_then(|d| d.name().ok())
     }
 
     fn snapshot_locked(inner: &mut Inner) -> AudioSnapshot {
         Self::sync_position(inner);
+        let (sample_rate, bit_depth, underruns) = match &inner.session {
+            Some(s) => (
+                Some(s.format.sample_rate),
+                Some(s.format.bits_per_sample),
+                s.underruns(),
+            ),
+            None => (None, None, 0),
+        };
         AudioSnapshot {
             path: inner.path.as_ref().map(|p| p.to_string_lossy().to_string()),
             playing: inner.playing,
@@ -274,6 +190,11 @@ impl AudioEngine {
             generation: inner.generation,
             device: inner.device_name.clone(),
             replay_gain: inner.replay_gain,
+            bit_perfect: inner.bit_perfect,
+            output_mode: inner.output_mode,
+            sample_rate,
+            bit_depth,
+            underruns,
         }
     }
 
@@ -289,120 +210,53 @@ impl AudioEngine {
         autoplay: bool,
     ) -> Result<AudioSnapshot, String> {
         let path_buf = PathBuf::from(&path);
-        if !path_buf.exists() {
-            return Err("file not found".to_string());
-        }
         let seek = seek_ms.unwrap_or(0);
-
-        let generation = {
+        let (generation, gain, bit_perfect, output_mode, device_name) = {
             let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(sink) = inner.sink.take() {
-                sink.stop();
-            }
-            inner.generation = inner.generation.wrapping_add(1);
+            inner.generation += 1;
+            inner.session = None;
             inner.path = Some(path_buf.clone());
-            inner.position_ms = seek;
             inner.duration_ms = None;
-            inner.playing = false;
-            inner.last_tick = None;
-            inner.ignore_sink_pos_until = if seek > 0 {
-                Some(Instant::now() + Duration::from_millis(400))
-            } else {
-                None
-            };
+            inner.position_ms = seek;
+            inner.playing = autoplay;
             inner.error = None;
             inner.ended = false;
             inner.replay_gain = ReplayGain::from_file(&path);
-            Self::ensure_stream(&mut inner)?;
-            inner.generation
+            (
+                inner.generation,
+                Self::sink_volume(&inner),
+                inner.bit_perfect,
+                inner.output_mode,
+                inner.device_name.clone(),
+            )
         };
 
         let engine = self.clone();
-        let seek_after_open = seek; // Store seek position for after sink creation
         std::thread::spawn(move || {
-            let result = (|| -> Result<Option<u64>, String> {
-                // Debug: log file path and extension
-                eprintln!("[AudioEngine] Attempting to open: {}", path_buf.display());
-                let ext = path_buf.extension().and_then(|s| s.to_str()).unwrap_or("");
-                eprintln!("[AudioEngine] File extension: {}", ext);
-                
-                // Always create decoder at position 0 to avoid symphonia initialization seek panic
-                // Seeking will be handled by sink.try_seek after decoder creation
-                
-                // Use SymphoniaSource across all formats so accurate seeking works
-                // uniformly for FLAC, MP3, M4A, ALAC, AAC, OGG, WAV, and AIFF;
-                // fall back to rodio::Decoder only if SymphoniaSource cannot probe.
-                let (duration_ms, source): (Option<u64>, Box<dyn Source<Item = f32> + Send>) =
-                    match SymphoniaSource::new_with_extension(&path_buf, ext) {
-                        Ok(symphonia_source) => {
-                            let duration_ms =
-                                symphonia_source.total_duration().map(|d| d.as_millis() as u64);
-                            let source = symphonia_source.convert_samples::<f32>();
-                            (duration_ms, Box::new(source))
-                        }
-                        Err(_) => {
-                            let file = File::open(&path_buf)
-                                .map_err(|e| format!("failed to open file: {e}"))?;
-                            let decoder = Decoder::new(file).map_err(|e| {
-                                eprintln!("[AudioEngine] Decoder error: {}", e);
-                                format!("unsupported or corrupt audio: {e}")
-                            })?;
-                            let duration_ms =
-                                decoder.total_duration().map(|d| d.as_millis() as u64);
-                            let source = decoder.convert_samples::<f32>();
-                            (duration_ms, Box::new(source))
-                        }
-                    };
-                
-                let mut inner = engine.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if inner.generation != generation {
-                    return Ok(duration_ms);
+            let started = BitPerfectSession::start(
+                path_buf,
+                seek,
+                autoplay,
+                gain,
+                bit_perfect,
+                output_mode,
+                device_name,
+            );
+            let mut inner = engine.inner.lock().unwrap_or_else(|p| p.into_inner());
+            if inner.generation != generation {
+                return;
+            }
+            match started {
+                Ok(session) => {
+                    inner.duration_ms = session.duration_ms;
+                    inner.position_ms = session.position_ms();
+                    inner.playing = autoplay;
+                    inner.error = None;
+                    inner.ended = false;
+                    inner.session = Some(session);
                 }
-                Self::ensure_stream(&mut inner)?;
-                let handle = inner
-                    .handle
-                    .as_ref()
-                    .ok_or_else(|| "audio output unavailable".to_string())?;
-                let sink =
-                    Sink::try_new(handle).map_err(|e| format!("failed to create sink: {e}"))?;
-                // Apply volume + ReplayGain before the first sample is appended;
-                // otherwise a new track briefly blasts at the sink's default 100%.
-                sink.set_volume(Self::sink_volume(&inner));
-                sink.append(source);
-                // Seek on the sink after creation if a seek position was requested
-                if seek_after_open > 0 {
-                    if let Some(dur) = duration_ms {
-                        if dur > 0 {
-                            let target = seek_after_open.min(dur);
-                            let _ = sink.try_seek(Duration::from_millis(target));
-                        }
-                    }
-                }
-                if autoplay {
-                    sink.play();
-                } else {
-                    sink.pause();
-                }
-                if let Some(old) = inner.sink.replace(sink) {
-                    old.stop();
-                }
-                inner.duration_ms = duration_ms;
-                inner.playing = autoplay;
-                inner.last_tick = if autoplay { Some(Instant::now()) } else { None };
-                if seek_after_open > 0 {
-                    inner.position_ms = duration_ms.map(|d| seek_after_open.min(d)).unwrap_or(seek_after_open);
-                    inner.ignore_sink_pos_until = Some(Instant::now() + Duration::from_millis(400));
-                }
-                inner.error = None;
-                inner.ended = false;
-                Ok(duration_ms)
-            })();
-
-            if let Err(err) = result {
-                let mut inner = engine.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if inner.generation == generation {
+                Err(err) => {
                     inner.playing = false;
-                    inner.last_tick = None;
                     inner.error = Some(err);
                 }
             }
@@ -412,17 +266,10 @@ impl AudioEngine {
     }
 
     pub fn toggle(&self) -> AudioSnapshot {
-        // A finished track leaves the sink empty, so resuming it would play
-        // nothing. Reopen the current file from the beginning instead.
         let restart_path = {
             let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             Self::sync_position(&mut inner);
-            let at_end = inner.ended
-                || inner
-                    .sink
-                    .as_ref()
-                    .is_some_and(|sink| sink.empty());
-            if at_end {
+            if inner.ended {
                 inner.path.as_ref().map(|p| p.to_string_lossy().to_string())
             } else {
                 None
@@ -437,21 +284,12 @@ impl AudioEngine {
 
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         Self::sync_position(&mut inner);
-        if inner.playing {
-            if let Some(sink) = &inner.sink {
-                sink.pause();
-            }
-            inner.playing = false;
-            inner.last_tick = None;
-        } else {
-            if let Some(dur) = inner.duration_ms {
-                inner.position_ms = inner.position_ms.min(dur);
-            }
-            if let Some(sink) = &inner.sink {
-                sink.play();
-                inner.playing = true;
+        let next_playing = !inner.playing;
+        if let Some(session) = &inner.session {
+            session.set_playing(next_playing);
+            inner.playing = next_playing;
+            if next_playing {
                 inner.ended = false;
-                inner.last_tick = Some(Instant::now());
             }
         }
         Self::snapshot_locked(&mut inner)
@@ -460,38 +298,30 @@ impl AudioEngine {
     pub fn pause(&self) -> AudioSnapshot {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         Self::sync_position(&mut inner);
-        if let Some(sink) = &inner.sink {
-            sink.pause();
+        if let Some(session) = &inner.session {
+            session.set_playing(false);
         }
         inner.playing = false;
-        inner.last_tick = None;
         Self::snapshot_locked(&mut inner)
     }
 
     pub fn seek(&self, position_ms: u64) -> Result<AudioSnapshot, String> {
-        // Fast path: seek in-place when the sink supports it.
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         Self::sync_position(&mut inner);
         let target = inner
             .duration_ms
             .map(|d| position_ms.min(d))
             .unwrap_or(position_ms);
-        let has_path = inner.path.is_some();
-        let try_in_place = inner.sink.is_some() && has_path;
-        if try_in_place {
-            let seek_ok = inner
-                .sink
-                .as_ref()
-                .and_then(|sink| sink.try_seek(Duration::from_millis(target)).ok())
-                .is_some();
-            if seek_ok {
-                inner.position_ms = target;
+
+        if let Some(session) = &inner.session {
+            if let Ok(landed) = session.seek_ms(target) {
+                inner.position_ms = landed;
                 inner.ended = false;
-                inner.ignore_sink_pos_until = Some(Instant::now() + Duration::from_millis(350));
-                inner.last_tick = if inner.playing { Some(Instant::now()) } else { None };
+                let _ = Instant::now();
                 return Ok(Self::snapshot_locked(&mut inner));
             }
         }
+
         let (path, was_playing) = (
             inner.path.as_ref().map(|p| p.to_string_lossy().to_string()),
             inner.playing,
@@ -500,7 +330,6 @@ impl AudioEngine {
         let Some(path) = path else {
             return Err("no track loaded".to_string());
         };
-        // Pass seek position to open; it will seek on sink after creation
         self.open(path, Some(target), was_playing)
     }
 
@@ -508,8 +337,9 @@ impl AudioEngine {
         let volume = volume.clamp(0.0, 1.0);
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.volume = volume;
-        if let Some(sink) = &inner.sink {
-            sink.set_volume(Self::sink_volume(&inner));
+        let gain = Self::sink_volume(&inner);
+        if let Some(session) = &inner.session {
+            session.set_gain(gain);
         }
         Self::snapshot_locked(&mut inner)
     }
@@ -517,10 +347,51 @@ impl AudioEngine {
     pub fn set_replay_gain_mode(&self, use_album: bool) -> AudioSnapshot {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.use_album_gain = use_album;
-        if let Some(sink) = &inner.sink {
-            sink.set_volume(Self::sink_volume(&inner));
+        let gain = Self::sink_volume(&inner);
+        if let Some(session) = &inner.session {
+            session.set_gain(gain);
         }
         Self::snapshot_locked(&mut inner)
+    }
+
+    pub fn set_bit_perfect(
+        &self,
+        enabled: bool,
+        mode: Option<OutputMode>,
+    ) -> Result<AudioSnapshot, String> {
+        let (path, was_playing, position_ms) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            Self::sync_position(&mut inner);
+            inner.bit_perfect = enabled;
+            if let Some(m) = mode {
+                inner.output_mode = m;
+            } else if enabled && inner.output_mode == OutputMode::Shared {
+                #[cfg(target_os = "linux")]
+                {
+                    inner.output_mode = OutputMode::PipeWireRateMatched;
+                }
+                #[cfg(windows)]
+                {
+                    inner.output_mode = OutputMode::WasapiExclusive;
+                }
+            } else if !enabled {
+                inner.output_mode = OutputMode::Shared;
+            }
+            if let Some(session) = &inner.session {
+                session.set_bit_perfect(enabled);
+                session.set_gain(Self::sink_volume(&inner));
+            }
+            (
+                inner.path.as_ref().map(|p| p.to_string_lossy().to_string()),
+                inner.playing,
+                inner.position_ms,
+            )
+        };
+
+        match path {
+            Some(path) => self.open(path, Some(position_ms), was_playing),
+            None => Ok(self.snapshot()),
+        }
     }
 
     /// Switch output device. An already-loaded track is reopened on the new
@@ -538,15 +409,9 @@ impl AudioEngine {
 
         {
             let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(sink) = inner.sink.take() {
-                sink.stop();
-            }
-            inner.sink = None;
-            inner._stream = None;
-            inner.handle = None;
+            inner.session = None;
             inner.device_name = name;
             inner.playing = false;
-            inner.last_tick = None;
             inner.ended = false;
         }
 

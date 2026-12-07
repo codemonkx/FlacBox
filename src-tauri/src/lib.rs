@@ -1,4 +1,5 @@
 mod audio;
+mod bitperfect;
 mod library;
 mod tray;
 mod mpris;
@@ -114,6 +115,15 @@ fn audio_set_replay_gain_mode(
     state: tauri::State<'_, AppState>,
 ) -> AudioSnapshot {
     state.audio.set_replay_gain_mode(use_album)
+}
+
+#[tauri::command]
+fn audio_set_bit_perfect(
+    enabled: bool,
+    mode: Option<bitperfect::OutputMode>,
+    state: tauri::State<'_, AppState>,
+) -> Result<AudioSnapshot, String> {
+    state.audio.set_bit_perfect(enabled, mode)
 }
 
 #[tauri::command]
@@ -277,6 +287,7 @@ pub fn run() {
             audio_list_devices,
             audio_set_device,
             audio_set_replay_gain_mode,
+            audio_set_bit_perfect,
             library_scan,
             scan_library,
             library_scan_audio_folder,

@@ -675,47 +675,13 @@ impl eframe::App for FlacBoxApp {
                 }
             });
 
-        // 3. Top 36px Window-Chrome Drag & Double-Click + Bottom-Center Floating Pill
+        // 3. Bottom-Center Floating Pill (when Lyrics overlay is not fully covering)
         if !self.lyrics_open || self.lyrics_transition < 0.995 {
             let screen = ctx.screen_rect();
             let content_rect = egui::Rect::from_min_max(
                 egui::Pos2::new(screen.min.x + 220.0, screen.min.y),
                 screen.max,
             );
-
-            let mut top_button_rects: Vec<egui::Rect> = Vec::new();
-            let wc_area = egui::Area::new(egui::Id::new("top_right_window_controls"))
-                .order(egui::Order::Middle)
-                .fixed_pos(egui::Pos2::new(screen.max.x - 82.0, screen.min.y + 8.0))
-                .show(ctx, |ui| {
-                    super::window_controls::render_window_controls(ui, ctx);
-                });
-            top_button_rects.push(wc_area.response.rect.expand(4.0));
-
-            // Strictly restrict ViewportCommand::StartDrag to empty space in the top 36px header bar
-            let top_strip = egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), 36.0));
-            let (should_drag, should_toggle_max) = ctx.input(|i| {
-                let pos = i.pointer.interact_pos();
-                let in_empty_top = pos.is_some_and(|p| {
-                    top_strip.contains(p) && !top_button_rects.iter().any(|r| r.contains(p))
-                });
-                let origin_in_empty_top = i.pointer.press_origin().is_some_and(|orig| {
-                    top_strip.contains(orig) && !top_button_rects.iter().any(|r| r.contains(orig))
-                });
-                let drag = in_empty_top
-                    && origin_in_empty_top
-                    && i.pointer.primary_down()
-                    && i.pointer.delta().length_sq() > 0.5;
-                let dbl = in_empty_top
-                    && i.pointer.button_double_clicked(egui::PointerButton::Primary);
-                (drag, dbl)
-            });
-            if should_toggle_max {
-                let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
-            } else if should_drag {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
 
             let current = self
                 .current_path
@@ -774,6 +740,52 @@ impl eframe::App for FlacBoxApp {
             self.autoplay,
             &mut self.covers,
         );
+
+        // 6. Single Global Fixed Traffic-Light Overlay (anchored top-right at y = 26px across all views)
+        let screen = ctx.screen_rect();
+        let wc_area = egui::Area::new(egui::Id::new("global_window_controls"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::Pos2::new(screen.max.x - 74.0, screen.min.y + 20.0))
+            .show(ctx, |ui| {
+                super::window_controls::render_window_controls(ui, ctx);
+            });
+        let mut top_button_rects = vec![wc_area.response.rect.expand(4.0)];
+        if self.lyrics_open {
+            // Exclude ‹ Library (left) and Lyrics / Up Next pills (right) from top-bar drag
+            top_button_rects.push(egui::Rect::from_min_max(
+                egui::Pos2::new(screen.min.x + 24.0, screen.min.y + 8.0),
+                egui::Pos2::new(screen.min.x + 132.0, screen.min.y + 44.0),
+            ));
+            top_button_rects.push(egui::Rect::from_min_max(
+                egui::Pos2::new(screen.max.x - 260.0, screen.min.y + 8.0),
+                egui::Pos2::new(screen.max.x - 92.0, screen.min.y + 44.0),
+            ));
+        }
+
+        // Top 36px Window-Chrome Drag & Double-Click across all views
+        let top_strip = egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), 36.0));
+        let (should_drag, should_toggle_max) = ctx.input(|i| {
+            let pos = i.pointer.interact_pos();
+            let in_empty_top = pos.is_some_and(|p| {
+                top_strip.contains(p) && !top_button_rects.iter().any(|r| r.contains(p))
+            });
+            let origin_in_empty_top = i.pointer.press_origin().is_some_and(|orig| {
+                top_strip.contains(orig) && !top_button_rects.iter().any(|r| r.contains(orig))
+            });
+            let drag = in_empty_top
+                && origin_in_empty_top
+                && i.pointer.primary_down()
+                && i.pointer.delta().length_sq() > 0.5;
+            let dbl =
+                in_empty_top && i.pointer.button_double_clicked(egui::PointerButton::Primary);
+            (drag, dbl)
+        });
+        if should_toggle_max {
+            let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+        } else if should_drag {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
 
         if let Some(act) = sidebar_action {
             match act {

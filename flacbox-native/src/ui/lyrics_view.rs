@@ -18,7 +18,6 @@ use super::{
     karaoke_compat::preset::Weight,
     karaoke_compat::theme as lyric_theme,
     theme,
-    window_controls::render_window_controls,
 };
 
 #[derive(Clone, Debug)]
@@ -261,32 +260,31 @@ pub fn render_lyrics_overlay(
             // Full-bleed dominant album-art color wash backdrop
             paint_color_wash_backdrop(ui.painter(), overlay_rect, glow1, glow2, anim);
 
-            // Floating Top Bar
+            // Floating Top Bar (aligned vertically at y = 26.0, 96px right clearance for global traffic lights)
             let top_rect = Rect::from_min_size(
                 overlay_rect.min,
-                egui::vec2(overlay_rect.width(), 56.0),
+                egui::vec2(overlay_rect.width(), 52.0),
             );
-            ui.allocate_new_ui(
-                egui::UiBuilder::new().max_rect(top_rect.shrink2(egui::vec2(28.0, 10.0))),
-                |ui| {
-                    ui.horizontal_centered(|ui| {
-                        if pill_btn(ui, "‹ Library", false) {
+            let bar_inner = Rect::from_min_max(
+                Pos2::new(top_rect.min.x + 28.0, top_rect.min.y + 10.0),
+                Pos2::new(top_rect.max.x - 96.0, top_rect.min.y + 42.0),
+            );
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_inner), |ui| {
+                ui.horizontal_centered(|ui| {
+                    if pill_btn(ui, "‹ Library", false) {
+                        action = Some(LyricsAction::Close);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if pill_btn(ui, "Up Next", queue_open) {
+                            action = Some(LyricsAction::ToggleQueue);
+                        }
+                        ui.add_space(8.0);
+                        if pill_btn(ui, "Lyrics", true) {
                             action = Some(LyricsAction::Close);
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            render_window_controls(ui, ctx);
-                            ui.add_space(12.0);
-                            if pill_btn(ui, "Up Next", queue_open) {
-                                action = Some(LyricsAction::ToggleQueue);
-                            }
-                            ui.add_space(8.0);
-                            if pill_btn(ui, "Lyrics", true) {
-                                action = Some(LyricsAction::Close);
-                            }
-                        });
                     });
-                },
-            );
+                });
+            });
 
             // Main 2-column body (5/12 left player, 7/12 right BitChord karaoke)
             let body_rect = Rect::from_min_max(

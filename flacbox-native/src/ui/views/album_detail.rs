@@ -1,4 +1,4 @@
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke};
+use egui::{CornerRadius, Frame, Margin, Rect, RichText, Sense, Stroke};
 
 use crate::library_store::{format_duration, AlbumInfo, ScannedTrack};
 use crate::ui::album_art::{
@@ -15,7 +15,7 @@ pub fn render_album_detail(
     album: &AlbumInfo,
     album_tracks: &[&ScannedTrack],
     current_path: Option<&str>,
-    is_playing: bool,
+    _is_playing: bool,
     transition_t: f32,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
@@ -50,36 +50,6 @@ pub fn render_album_detail(
                             let (art_rect, _) =
                                 ui.allocate_exact_size(egui::vec2(210.0, 210.0), Sense::hover());
 
-                            // Animated vector vinyl disc peeking out behind the sleeve
-                            let peek_t = ((t - 0.35) / 0.65).clamp(0.0, 1.0);
-                            let peek_x = 34.0 * peek_t;
-                            if peek_x > 0.5 {
-                                let album_playing = is_playing
-                                    && current_path.is_some_and(|cp| {
-                                        album_tracks.iter().any(|tr| tr.path == cp)
-                                    });
-                                let spin_angle = if album_playing {
-                                    ctx.request_repaint();
-                                    (ctx.input(|i| i.time) * 0.85) as f32
-                                } else {
-                                    0.0
-                                };
-                                let label_tint = album
-                                    .cover_file
-                                    .as_deref()
-                                    .and_then(|cf| covers.palette_for(cf))
-                                    .map(|(c1, _)| c1)
-                                    .unwrap_or(theme::ACCENT_BRIGHT);
-                                paint_vinyl_disc(
-                                    ui.painter(),
-                                    art_rect,
-                                    peek_x,
-                                    spin_angle,
-                                    label_tint,
-                                    t,
-                                );
-                            }
-
                             if let Some(cf) = album.cover_file.as_deref() {
                                 if let Some(tex) =
                                     covers.get_or_request(ctx, cf, CoverSize::Full720)
@@ -88,7 +58,7 @@ pub fn render_album_detail(
                                         ui.painter(),
                                         art_rect,
                                         tex,
-                                        16.0,
+                                        12.0,
                                         theme::INK,
                                     );
                                 } else {
@@ -96,7 +66,7 @@ pub fn render_album_detail(
                                         ui.painter(),
                                         art_rect,
                                         ArtVariant::from_str(&album.art),
-                                        16.0,
+                                        12.0,
                                     );
                                 }
                             } else {
@@ -104,11 +74,11 @@ pub fn render_album_detail(
                                     ui.painter(),
                                     art_rect,
                                     ArtVariant::from_str(&album.art),
-                                    16.0,
+                                    12.0,
                                 );
                             }
 
-                            ui.add_space(44.0);
+                            ui.add_space(24.0);
                             ui.vertical(|ui| {
                                 ui.add_space(16.0);
                                 ui.label(
@@ -178,62 +148,6 @@ pub fn render_album_detail(
     });
 
     action
-}
-
-fn paint_vinyl_disc(
-    painter: &egui::Painter,
-    sleeve_rect: Rect,
-    peek_x: f32,
-    spin_angle: f32,
-    label_tint: Color32,
-    opacity: f32,
-) {
-    let disc_r = 96.0_f32;
-    let center = Pos2::new(sleeve_rect.max.x - disc_r + peek_x, sleeve_rect.center().y);
-    let a = |alpha: u8| -> u8 { ((alpha as f32) * opacity).round().clamp(0.0, 255.0) as u8 };
-
-    // Soft drop shadow behind disc edge
-    painter.circle_filled(
-        center + egui::vec2(2.0, 3.0),
-        disc_r + 2.0,
-        Color32::from_black_alpha(a(90)),
-    );
-    // Matte vinyl disc body
-    painter.circle_filled(center, disc_r, Color32::from_rgba_unmultiplied(20, 20, 24, a(255)));
-    painter.circle_stroke(
-        center,
-        disc_r,
-        Stroke::new(1.0_f32, Color32::from_white_alpha(a(22))),
-    );
-
-    // Concentric groove rings
-    for r in [84.0_f32, 72.0, 60.0, 48.0, 38.0] {
-        painter.circle_stroke(
-            center,
-            r,
-            Stroke::new(0.8_f32, Color32::from_white_alpha(a(13))),
-        );
-    }
-
-    // Rotating specular notch so spin is visible when playing
-    for offset in [0.0_f32, std::f32::consts::PI] {
-        let ang = spin_angle + offset;
-        let dir = egui::vec2(ang.cos(), ang.sin());
-        painter.line_segment(
-            [center + dir * 42.0, center + dir * 88.0],
-            Stroke::new(1.4_f32, Color32::from_white_alpha(a(22))),
-        );
-    }
-
-    // Miniature #FA2D48 / artwork-tinted center label + spindle hole
-    let label_col = Color32::from_rgba_unmultiplied(
-        ((label_tint.r() as f32 * 0.5 + 250.0 * 0.5).round()) as u8,
-        ((label_tint.g() as f32 * 0.5 + 45.0 * 0.5).round()) as u8,
-        ((label_tint.b() as f32 * 0.5 + 72.0 * 0.5).round()) as u8,
-        a(245),
-    );
-    painter.circle_filled(center, 28.0, label_col);
-    painter.circle_filled(center, 4.5, Color32::from_rgba_unmultiplied(24, 24, 28, a(255)));
 }
 
 fn accent_button(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {

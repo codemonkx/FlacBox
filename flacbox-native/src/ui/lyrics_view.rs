@@ -361,16 +361,31 @@ pub fn render_lyrics_overlay(
                                 }
 
                                 ui.add_space(14.0);
-                                if snap.bit_perfect {
-                                    ui.label(
-                                        RichText::new("Bit-Perfect Output • Volume Locked (100%)")
-                                            .size(11.5)
-                                            .strong()
-                                            .color(theme::ACCENT_BRIGHT),
-                                    );
-                                } else {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 10.0;
+                                let vol_row_resp = ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    if snap.bit_perfect {
+                                        let dim_col = Color32::from_rgba_unmultiplied(255, 255, 255, 89);
+                                        let (spk_rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(18.0, 16.0),
+                                            Sense::hover(),
+                                        );
+                                        paint_dimmed_speaker(ui.painter(), spk_rect.center(), dim_col);
+                                        let (lock_rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(10.0, 14.0),
+                                            Sense::hover(),
+                                        );
+                                        paint_tiny_lock_glyph(ui.painter(), lock_rect.center(), dim_col);
+                                        let vol_w = (art_size - 82.0).max(70.0);
+                                        apple_pill_slider(
+                                            ui,
+                                            "lyrics_vol",
+                                            vol_w,
+                                            1.0,
+                                            6.0,
+                                            6.0,
+                                            false,
+                                        );
+                                    } else {
                                         if apple_speaker_btn(ui, false) {
                                             action = Some(LyricsAction::SetVolume(0.0));
                                         }
@@ -389,7 +404,10 @@ pub fn render_lyrics_overlay(
                                         if apple_speaker_btn(ui, true) {
                                             action = Some(LyricsAction::SetVolume(1.0));
                                         }
-                                    });
+                                    }
+                                });
+                                if snap.bit_perfect {
+                                    vol_row_resp.response.on_hover_text("Bit-Perfect");
                                 }
                             }
                         },
@@ -499,7 +517,7 @@ pub fn render_lyrics_overlay(
                                 RichText::new(spec_str)
                                     .size(theme::TEXT_META)
                                     .color(if snap.bit_perfect {
-                                        theme::ACCENT_BRIGHT
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 89)
                                     } else {
                                         theme::INK_FAINT
                                     }),
@@ -820,7 +838,7 @@ fn apple_pill_slider(
             if enabled {
                 Color32::from_white_alpha(fill_a)
             } else {
-                Color32::from_white_alpha(110)
+                Color32::from_white_alpha(89)
             },
         );
     }
@@ -1115,6 +1133,30 @@ fn apple_repeat_btn(ui: &mut egui::Ui, center: Pos2, repeat: &str) -> bool {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp.clicked()
+}
+
+fn paint_dimmed_speaker(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let body = Rect::from_center_size(Pos2::new(c.x - 4.0, c.y), egui::vec2(3.0, 4.8));
+    painter.rect_filled(body, 0.8, color);
+    let cone = vec![
+        Pos2::new(c.x - 2.6, c.y - 2.4),
+        Pos2::new(c.x + 1.4, c.y - 5.0),
+        Pos2::new(c.x + 1.4, c.y + 5.0),
+        Pos2::new(c.x - 2.6, c.y + 2.4),
+    ];
+    painter.add(egui::Shape::convex_polygon(cone, color, Stroke::NONE));
+}
+
+fn paint_tiny_lock_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let body = Rect::from_center_size(Pos2::new(c.x, c.y + 2.0), egui::vec2(7.0, 5.2));
+    painter.rect_filled(body, 1.2, color);
+    let shackle = Rect::from_center_size(Pos2::new(c.x, c.y - 1.6), egui::vec2(4.4, 4.0));
+    painter.rect_stroke(
+        shackle,
+        CornerRadius::same(2),
+        Stroke::new(1.2_f32, color),
+        egui::StrokeKind::Middle,
+    );
 }
 
 fn apple_speaker_btn(ui: &mut egui::Ui, high: bool) -> bool {

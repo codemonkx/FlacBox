@@ -1,10 +1,20 @@
-use egui::{CornerRadius, Frame, Margin, RichText, Sense, Stroke};
+use egui::{Color32, CornerRadius, Frame, Margin, Pos2, RichText, Sense, Stroke};
 
 use crate::audio::AudioSnapshot;
 use crate::bitperfect::OutputMode;
 use crate::ui::theme;
 
 use super::ViewAction;
+
+const TOGGLE_ON: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
+const TOGGLE_OFF: Color32 = Color32::from_rgb(0x48, 0x48, 0x4A);
+const PILL_ACTIVE: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3E);
+fn surface_fill() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+}
+fn hairline() -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, 15)
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_settings_view(
@@ -25,10 +35,10 @@ pub fn render_settings_view(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let avail_w = ui.available_width();
-            let col_w = (avail_w - 48.0).clamp(320.0, 720.0);
-            let side_pad = ((avail_w - col_w) * 0.5).max(16.0);
+            let col_w = (avail_w - 48.0).clamp(360.0, 640.0);
+            let side_pad = ((avail_w - col_w) * 0.5).max(24.0);
 
-            ui.add_space(20.0);
+            ui.add_space(28.0);
             ui.horizontal(|ui| {
                 ui.add_space(side_pad);
                 ui.vertical(|ui| {
@@ -40,92 +50,56 @@ pub fn render_settings_view(
                             .strong()
                             .color(theme::INK),
                     );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Audio engine, local music library, and playback shortcuts")
-                            .size(theme::TEXT_META)
-                            .color(theme::INK_FAINT),
-                    );
-                    ui.add_space(18.0);
+                    ui.add_space(20.0);
 
-                    // Card 1: Audio & Bit-Perfect Output
-                    settings_card(ui, col_w, "Audio & Bit-Perfect Output", |ui| {
-                        // Row 1: Bit-Perfect Mode toggle
-                        if toggle_row(
+                    // Section 1 — Audio Output
+                    section_header(ui, "Audio Output");
+                    grouped_surface(ui, |ui| {
+                        // Row 1: Bit-Perfect Mode
+                        if let Some(bp) = preference_toggle_row(
                             ui,
                             "settings_bit_perfect",
                             "Bit-Perfect Mode",
-                            "Bypass software mixing/volume & match hardware sample rate",
+                            "Direct hardware sample rate, bypasses mixer",
                             bit_perfect,
                             false,
                         ) {
                             action = Some(ViewAction::SetBitPerfect {
-                                enabled: !bit_perfect,
+                                enabled: bp,
                                 mode: None,
                             });
                         }
 
-                        row_divider(ui);
+                        hairline_divider(ui);
 
-                        // Row 2: Album ReplayGain toggle (dimmed when Bit-Perfect is active)
-                        let rg_subtitle = if bit_perfect {
-                            "Auto-bypassed in Bit-Perfect mode"
-                        } else {
-                            "Normalize playback loudness across albums"
-                        };
-                        if toggle_row(
-                            ui,
-                            "settings_replay_gain",
-                            "Album ReplayGain",
-                            rg_subtitle,
-                            use_album_gain,
-                            bit_perfect,
-                        ) {
-                            action = Some(ViewAction::SetReplayGainAlbum(!use_album_gain));
-                        }
-
-                        row_divider(ui);
-
-                        // Row 3: Output Backend segmented pill control
-                        ui.label(
-                            RichText::new("Output Backend")
-                                .size(theme::TEXT_BODY)
-                                .color(theme::INK),
-                        );
-                        ui.add_space(8.0);
-
-                        #[cfg(target_os = "linux")]
-                        let segments: [(&str, OutputMode, bool); 3] = [
-                            ("Shared (PipeWire/Pulse)", OutputMode::Shared, false),
-                            (
-                                "PipeWire Rate-Matched",
-                                OutputMode::PipeWireRateMatched,
-                                true,
-                            ),
-                            ("ALSA Direct (hw:X,Y)", OutputMode::AlsaDirect, true),
-                        ];
-                        #[cfg(windows)]
-                        let segments: [(&str, OutputMode, bool); 2] = [
-                            ("Shared (WASAPI)", OutputMode::Shared, false),
-                            ("WASAPI Exclusive", OutputMode::WasapiExclusive, true),
-                        ];
-                        #[cfg(not(any(target_os = "linux", windows)))]
-                        let segments: [(&str, OutputMode, bool); 1] =
-                            [("Shared", OutputMode::Shared, false)];
-
-                        if let Some((chosen_mode, bp_flag)) =
-                            segmented_backend_pill(ui, output_mode, &segments)
-                        {
-                            action = Some(ViewAction::SetBitPerfect {
-                                enabled: bp_flag,
-                                mode: Some(chosen_mode),
-                            });
-                        }
-
-                        row_divider(ui);
-
-                        // Row 4: Full-row Output Device selector dropdown
+                        // Row 2: Output Backend
                         ui.horizontal(|ui| {
+                            ui.set_height(34.0);
+                            ui.label(
+                                RichText::new("Output Backend")
+                                    .size(theme::TEXT_BODY)
+                                    .color(theme::INK),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if let Some((bp_enabled, mode)) =
+                                        compact_backend_switcher(ui, output_mode)
+                                    {
+                                        action = Some(ViewAction::SetBitPerfect {
+                                            enabled: bp_enabled,
+                                            mode: Some(mode),
+                                        });
+                                    }
+                                },
+                            );
+                        });
+
+                        hairline_divider(ui);
+
+                        // Row 3: Output Device
+                        ui.horizontal(|ui| {
+                            ui.set_height(32.0);
                             ui.label(
                                 RichText::new("Output Device")
                                     .size(theme::TEXT_BODY)
@@ -134,9 +108,10 @@ pub fn render_settings_view(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let dev_label = selected_device.unwrap_or("System Default");
+                                    let dev_label =
+                                        selected_device.unwrap_or("System Default");
                                     egui::ComboBox::from_id_salt("settings_output_device")
-                                        .width(280.0)
+                                        .width((col_w * 0.46).clamp(170.0, 290.0))
                                         .selected_text(dev_label)
                                         .show_ui(ui, |ui| {
                                             if ui
@@ -149,7 +124,8 @@ pub fn render_settings_view(
                                                 action = Some(ViewAction::SetOutputDevice(None));
                                             }
                                             for dev in devices {
-                                                let is_sel = selected_device == Some(dev.as_str());
+                                                let is_sel =
+                                                    selected_device == Some(dev.as_str());
                                                 if ui.selectable_label(is_sel, dev).clicked() {
                                                     action = Some(ViewAction::SetOutputDevice(
                                                         Some(dev.clone()),
@@ -161,136 +137,152 @@ pub fn render_settings_view(
                             );
                         });
 
-                        ui.add_space(14.0);
+                        hairline_divider(ui);
 
-                        // Translucent telemetry pill
-                        let gain_label = if snap.bit_perfect {
-                            "Unity Gain"
+                        // Row 4: Album ReplayGain
+                        let rg_sub = if bit_perfect {
+                            "Disabled in Bit-Perfect"
                         } else {
-                            "Mixer / ReplayGain"
+                            "Normalize album loudness during playback"
                         };
-                        let telemetry_text = match (snap.sample_rate, snap.bit_depth) {
-                            (Some(sr), Some(bd)) => format!(
-                                "{sr} Hz · {bd}-bit · {} Underruns · {gain_label}",
-                                snap.underruns
-                            ),
-                            _ => format!(
-                                "Standby · {} Underruns · {gain_label}",
-                                snap.underruns
-                            ),
-                        };
-                        telemetry_pill(ui, &telemetry_text, snap.bit_perfect);
+                        if let Some(rg) = preference_toggle_row(
+                            ui,
+                            "settings_replay_gain",
+                            "Album ReplayGain",
+                            rg_sub,
+                            use_album_gain,
+                            bit_perfect,
+                        ) {
+                            action = Some(ViewAction::SetReplayGainAlbum(rg));
+                        }
+
+                        hairline_divider(ui);
+
+                        // Footer row: inline status
+                        let khz = snap.sample_rate.unwrap_or(44_100) as f32 / 1000.0;
+                        let bd = snap.bit_depth.unwrap_or(16);
+                        let status_text = format!(
+                            "{:.1} kHz · {}-bit · {} Underruns",
+                            khz, bd, snap.underruns
+                        );
+                        ui.horizontal(|ui| {
+                            ui.set_height(24.0);
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            let (dot_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+                            ui.painter().circle_filled(
+                                dot_rect.center(),
+                                3.2,
+                                if snap.bit_perfect {
+                                    TOGGLE_ON
+                                } else {
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 90)
+                                },
+                            );
+                            ui.label(
+                                RichText::new(status_text)
+                                    .size(theme::TEXT_META)
+                                    .color(Color32::from_rgba_unmultiplied(255, 255, 255, 115)),
+                            );
+                        });
                     });
 
-                    ui.add_space(16.0);
+                    ui.add_space(22.0);
 
-                    // Card 2: Music Library & Watched Folders
-                    settings_card(ui, col_w, "Music Library & Watched Folders", |ui| {
+                    // Section 2 — Music Library
+                    section_header(ui, "Music Library");
+                    grouped_surface(ui, |ui| {
                         ui.horizontal(|ui| {
+                            ui.set_height(30.0);
                             ui.label(
                                 RichText::new(format!(
                                     "{track_count} tracks · {album_count} albums"
                                 ))
                                 .size(theme::TEXT_BODY)
-                                .color(theme::INK_DIM),
+                                .color(theme::INK_SOFT),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    if pill_action_button(ui, "Rescan", false) {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if pill_action_btn(ui, "Rescan") {
                                         action = Some(ViewAction::RescanLibrary);
                                     }
-                                    if pill_action_button(ui, "+ Add Files", false) {
+                                    if pill_action_btn(ui, "+ Add Files") {
                                         action = Some(ViewAction::ImportFiles);
                                     }
-                                    if pill_action_button(ui, "+ Add Folder", true) {
+                                    if pill_action_btn(ui, "+ Add Folder") {
                                         action = Some(ViewAction::ImportFolder);
                                     }
                                 },
                             );
                         });
 
-                        ui.add_space(12.0);
+                        hairline_divider(ui);
 
-                        Frame::new()
-                            .fill(egui::Color32::from_white_alpha(8))
-                            .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(14)))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::symmetric(12, 8))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                if watched_folders.is_empty() {
+                        if watched_folders.is_empty() {
+                            ui.label(
+                                RichText::new("No watched folders yet. Add a folder to sync local music.")
+                                    .size(theme::TEXT_META)
+                                    .color(theme::INK_FAINT),
+                            );
+                        } else {
+                            let total = watched_folders.len();
+                            for (idx, folder) in watched_folders.iter().enumerate() {
+                                let row_resp = ui.horizontal(|ui| {
+                                    ui.set_height(28.0);
+                                    paint_folder_icon(ui);
                                     ui.add_space(4.0);
-                                    ui.label(
-                                        RichText::new(
-                                            "No watched folders yet. Click + Add Folder to index your music.",
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(folder)
+                                                .size(theme::TEXT_META)
+                                                .color(theme::INK_DIM),
                                         )
-                                        .size(theme::TEXT_META)
-                                        .color(theme::INK_FAINT),
+                                        .truncate(),
                                     );
-                                    ui.add_space(4.0);
-                                } else {
-                                    for (idx, folder) in watched_folders.iter().enumerate() {
-                                        if idx > 0 {
-                                            ui.add_space(4.0);
-                                            let sep_rect = ui.allocate_space(egui::vec2(
-                                                ui.available_width(),
-                                                1.0,
-                                            )).1;
-                                            ui.painter().line_segment(
-                                                [sep_rect.left_center(), sep_rect.right_center()],
-                                                Stroke::new(
-                                                    1.0_f32,
-                                                    egui::Color32::from_white_alpha(12),
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let row_hovered = ui.rect_contains_pointer(
+                                                egui::Rect::from_min_size(
+                                                    ui.min_rect().min - egui::vec2(400.0, 4.0),
+                                                    egui::vec2(480.0, 28.0),
                                                 ),
                                             );
-                                            ui.add_space(4.0);
-                                        }
-                                        ui.horizontal(|ui| {
-                                            draw_folder_icon(ui);
-                                            ui.add_space(6.0);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(folder)
-                                                        .size(theme::TEXT_META)
-                                                        .color(theme::INK_SOFT),
-                                                )
-                                                .truncate(),
-                                            );
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    if subtle_text_button(ui, "Remove") {
-                                                        action = Some(
-                                                            ViewAction::RemoveWatchedFolder(
-                                                                folder.clone(),
-                                                            ),
-                                                        );
-                                                    }
-                                                },
-                                            );
-                                        });
-                                    }
+                                            if hover_remove_link(ui, row_hovered) {
+                                                action = Some(ViewAction::RemoveWatchedFolder(
+                                                    folder.clone(),
+                                                ));
+                                            }
+                                        },
+                                    );
+                                });
+                                let _ = row_resp;
+                                if idx + 1 < total {
+                                    hairline_divider_tight(ui);
                                 }
-                            });
+                            }
+                        }
 
-                        ui.add_space(10.0);
+                        hairline_divider(ui);
+
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 16.0;
-                            if subtle_text_button(ui, "Prune Missing") {
+                            ui.spacing_mut().item_spacing.x = 14.0;
+                            if compact_link_btn(ui, "Prune Missing") {
                                 action = Some(ViewAction::PruneMissingTracks);
                             }
-                            if subtle_text_button(ui, "Clear Cache") {
+                            if compact_link_btn(ui, "Clear Cache") {
                                 action = Some(ViewAction::ClearCoverCache);
                             }
                         });
                     });
 
-                    ui.add_space(16.0);
+                    ui.add_space(22.0);
 
-                    // Card 3: Keyboard Shortcuts & About
-                    settings_card(ui, col_w, "Keyboard Shortcuts & About", |ui| {
+                    // Section 3 — Shortcuts & Version
+                    section_header(ui, "Shortcuts");
+                    grouped_surface(ui, |ui| {
                         let shortcuts = [
                             ("Play / Pause", "Space"),
                             ("Next / Previous Track", "N / P"),
@@ -299,13 +291,12 @@ pub fn render_settings_view(
                             ("Toggle Up Next Popover", "Q"),
                             ("Close Up Next or Lyrics", "Esc"),
                         ];
-                        for (idx, (desc, key)) in shortcuts.iter().enumerate() {
-                            if idx > 0 {
-                                row_divider(ui);
-                            }
+                        let total = shortcuts.len();
+                        for (idx, (desc, key)) in shortcuts.into_iter().enumerate() {
                             ui.horizontal(|ui| {
+                                ui.set_height(26.0);
                                 ui.label(
-                                    RichText::new(*desc)
+                                    RichText::new(desc)
                                         .size(theme::TEXT_BODY)
                                         .color(theme::INK_DIM),
                                 );
@@ -316,20 +307,22 @@ pub fn render_settings_view(
                                     },
                                 );
                             });
+                            if idx + 1 < total {
+                                hairline_divider_tight(ui);
+                            }
                         }
-
-                        ui.add_space(14.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new("FlacBox · Pure-Rust Bit-Perfect Audio Player")
-                                    .size(theme::TEXT_META)
-                                    .color(theme::INK_FAINT),
-                            );
-                        });
                     });
 
-                    // 84px trailing bottom padding so the floating pill never overlaps the last card
-                    ui.add_space(84.0);
+                    ui.add_space(18.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("FlacBox v0.1.0")
+                                .size(theme::TEXT_META)
+                                .color(Color32::from_rgba_unmultiplied(255, 255, 255, 95)),
+                        );
+                    });
+
+                    ui.add_space(96.0);
                 });
             });
         });
@@ -337,232 +330,192 @@ pub fn render_settings_view(
     action
 }
 
-fn settings_card(
-    ui: &mut egui::Ui,
-    width: f32,
-    title: &str,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) {
+fn section_header(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .size(theme::TEXT_SECTION)
+            .strong()
+            .color(theme::INK),
+    );
+    ui.add_space(8.0);
+}
+
+fn grouped_surface(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     Frame::new()
-        .fill(theme::SETTINGS_CARD)
-        .stroke(Stroke::new(1.0_f32, theme::LINE))
-        .corner_radius(CornerRadius::same(14))
-        .inner_margin(Margin::same(20))
+        .fill(surface_fill())
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(16, 12))
         .show(ui, |ui| {
-            ui.set_width((width - 40.0).max(280.0));
-            ui.label(
-                RichText::new(title)
-                    .size(theme::TEXT_SECTION)
-                    .strong()
-                    .color(theme::INK),
-            );
-            ui.add_space(14.0);
+            ui.set_min_width((ui.available_width() - 2.0).max(320.0));
             add_contents(ui);
         });
 }
 
-fn row_divider(ui: &mut egui::Ui) {
-    ui.add_space(10.0);
-    let rect = ui
-        .allocate_space(egui::vec2(ui.available_width(), 1.0))
-        .1;
-    ui.painter().line_segment(
-        [rect.left_center(), rect.right_center()],
-        Stroke::new(1.0_f32, egui::Color32::from_white_alpha(12)),
-    );
-    ui.add_space(10.0);
-}
-
-fn toggle_row(
+fn preference_toggle_row(
     ui: &mut egui::Ui,
     id_salt: &str,
     title: &str,
     subtitle: &str,
-    on: bool,
+    value: bool,
     dimmed: bool,
-) -> bool {
-    let mut toggled = false;
+) -> Option<bool> {
+    let mut toggled = None;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(
                 RichText::new(title)
                     .size(theme::TEXT_BODY)
-                    .color(if dimmed {
-                        theme::INK_FAINT
-                    } else {
-                        theme::INK
-                    }),
+                    .color(if dimmed { theme::INK_DIM } else { theme::INK }),
             );
             ui.label(
                 RichText::new(subtitle)
                     .size(theme::TEXT_META)
                     .color(if dimmed {
-                        theme::INK_FAINT.gamma_multiply(0.75)
-                    } else {
                         theme::INK_FAINT
+                    } else {
+                        theme::INK_SOFT
                     }),
             );
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            toggled = macos_toggle_switch(ui, id_salt, on, dimmed);
+            if macos_toggle_pill(ui, id_salt, value, dimmed) {
+                toggled = Some(!value);
+            }
         });
     });
     toggled
 }
 
-fn macos_toggle_switch(ui: &mut egui::Ui, id_salt: &str, on: bool, dimmed: bool) -> bool {
-    let desired_size = egui::vec2(38.0, 22.0);
-    let (rect, resp) = ui.allocate_exact_size(desired_size, Sense::click());
-    let how_on = ui
-        .ctx()
-        .animate_bool(ui.make_persistent_id(id_salt), on);
+fn macos_toggle_pill(ui: &mut egui::Ui, id_salt: &str, on: bool, dimmed: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), Sense::click());
+    let anim_t = ui.ctx().animate_bool_responsive(ui.id().with(id_salt), on);
 
-    let active_col = egui::Color32::from_rgb(0x30, 0xD1, 0x58);
-    let off_col = egui::Color32::from_white_alpha(34);
-    let mut track_col = egui::Color32::from_rgb(
-        egui::lerp(off_col.r() as f32..=active_col.r() as f32, how_on) as u8,
-        egui::lerp(off_col.g() as f32..=active_col.g() as f32, how_on) as u8,
-        egui::lerp(off_col.b() as f32..=active_col.b() as f32, how_on) as u8,
-    );
-    if dimmed {
-        track_col = track_col.gamma_multiply(0.45);
-    }
-
-    let radius = rect.height() * 0.5;
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(11), track_col);
-
-    let knob_r = radius - 2.5;
-    let knob_x = egui::lerp(
-        (rect.min.x + radius)..=(rect.max.x - radius),
-        how_on,
-    );
-    let knob_col = if dimmed {
-        egui::Color32::from_white_alpha(180)
+    let on_col = if dimmed {
+        TOGGLE_ON.gamma_multiply(0.45)
     } else {
-        egui::Color32::WHITE
+        TOGGLE_ON
+    };
+    let off_col = if dimmed {
+        TOGGLE_OFF.gamma_multiply(0.6)
+    } else {
+        TOGGLE_OFF
+    };
+    let track_fill = Color32::from_rgba_unmultiplied(
+        lerp_u8(off_col.r(), on_col.r(), anim_t),
+        lerp_u8(off_col.g(), on_col.g(), anim_t),
+        lerp_u8(off_col.b(), on_col.b(), anim_t),
+        lerp_u8(off_col.a(), on_col.a(), anim_t),
+    );
+
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(255), track_fill);
+
+    let r = rect.height() * 0.5;
+    let knob_r = r - 2.5;
+    let x_min = rect.min.x + r;
+    let x_max = rect.max.x - r;
+    let knob_x = x_min + (x_max - x_min) * anim_t;
+    let knob_col = if dimmed {
+        Color32::from_white_alpha(180)
+    } else {
+        Color32::WHITE
     };
     ui.painter()
-        .circle_filled(egui::Pos2::new(knob_x, rect.center().y), knob_r, knob_col);
+        .circle_filled(Pos2::new(knob_x, rect.center().y), knob_r, knob_col);
 
     resp.clicked()
 }
 
-fn segmented_backend_pill(
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+fn compact_backend_switcher(
     ui: &mut egui::Ui,
-    current: OutputMode,
-    segments: &[(&str, OutputMode, bool)],
-) -> Option<(OutputMode, bool)> {
-    let mut clicked = None;
+    output_mode: OutputMode,
+) -> Option<(bool, OutputMode)> {
+    let mut selected = None;
+
+    #[cfg(target_os = "linux")]
+    let options: [(&str, bool, OutputMode); 3] = [
+        ("ALSA Direct", true, OutputMode::AlsaDirect),
+        ("Rate-Matched", true, OutputMode::PipeWireRateMatched),
+        ("PipeWire", false, OutputMode::Shared),
+    ];
+    #[cfg(windows)]
+    let options: [(&str, bool, OutputMode); 2] = [
+        ("WASAPI Exclusive", true, OutputMode::WasapiExclusive),
+        ("Shared", false, OutputMode::Shared),
+    ];
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let options: [(&str, bool, OutputMode); 1] = [("Shared", false, OutputMode::Shared)];
+
     Frame::new()
-        .fill(egui::Color32::from_white_alpha(10))
-        .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(18)))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(3))
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(2))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                let count = segments.len().max(1) as f32;
-                let seg_w = ((ui.available_width() - 3.0 * (count - 1.0)) / count).max(80.0);
-                for &(label, mode, bp) in segments {
-                    let selected = current == mode;
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (label, bp_enabled, mode) in options {
+                    let is_active = output_mode == mode;
+                    let font = egui::FontId::proportional(theme::TEXT_META);
+                    let galley = ui
+                        .painter()
+                        .layout_no_wrap(label.to_string(), font.clone(), theme::INK);
+                    let w = galley.size().x + 18.0;
                     let (rect, resp) =
-                        ui.allocate_exact_size(egui::vec2(seg_w, 30.0), Sense::click());
-                    if selected {
-                        ui.painter().rect_filled(
-                            rect,
-                            CornerRadius::same(7),
-                            theme::ACCENT_BRIGHT.gamma_multiply(0.24),
-                        );
-                        ui.painter().rect_stroke(
-                            rect,
-                            CornerRadius::same(7),
-                            Stroke::new(1.0_f32, theme::ACCENT_BRIGHT.gamma_multiply(0.55)),
-                            egui::StrokeKind::Middle,
-                        );
+                        ui.allocate_exact_size(egui::vec2(w, 24.0), Sense::click());
+                    if is_active {
+                        ui.painter()
+                            .rect_filled(rect, CornerRadius::same(6), PILL_ACTIVE);
                     } else if resp.hovered() {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(7),
-                            egui::Color32::from_white_alpha(14),
+                            CornerRadius::same(6),
+                            Color32::from_white_alpha(12),
                         );
                     }
                     ui.painter().text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         label,
-                        egui::FontId::proportional(theme::TEXT_META),
-                        if selected {
+                        font,
+                        if is_active {
                             theme::INK
                         } else {
                             theme::INK_DIM
                         },
                     );
-                    if resp.clicked() && !selected {
-                        clicked = Some((mode, bp));
+                    if resp.clicked() {
+                        selected = Some((bp_enabled, mode));
                     }
                 }
             });
         });
-    clicked
+
+    selected
 }
 
-fn telemetry_pill(ui: &mut egui::Ui, text: &str, bit_perfect: bool) {
-    Frame::new()
-        .fill(egui::Color32::from_white_alpha(10))
-        .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(20)))
-        .corner_radius(CornerRadius::same(99))
-        .inner_margin(Margin::symmetric(12, 6))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let (dot_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
-                let dot_col = if bit_perfect {
-                    egui::Color32::from_rgb(0x30, 0xD1, 0x58)
-                } else {
-                    theme::INK_FAINT
-                };
-                ui.painter().circle_filled(dot_rect.center(), 3.5, dot_col);
-                ui.label(
-                    RichText::new(text)
-                        .size(theme::TEXT_META)
-                        .color(theme::INK_SOFT),
-                );
-            });
-        });
-}
-
-fn pill_action_button(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
+fn pill_action_btn(ui: &mut egui::Ui, label: &str) -> bool {
     let font = egui::FontId::proportional(theme::TEXT_META);
-    let galley = ui.painter().layout_no_wrap(
-        label.to_string(),
-        font.clone(),
-        theme::INK,
-    );
-    let w = galley.size().x + 22.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), Sense::click());
-    let fill = if primary {
-        if resp.hovered() {
-            theme::ACCENT_BRIGHT
-        } else {
-            theme::ACCENT_BRIGHT.gamma_multiply(0.85)
-        }
-    } else if resp.hovered() {
-        egui::Color32::from_white_alpha(28)
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), theme::INK);
+    let w = galley.size().x + 18.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 24.0), Sense::click());
+    let fill = if resp.hovered() {
+        PILL_ACTIVE
     } else {
-        egui::Color32::from_white_alpha(16)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 16)
     };
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(8), fill);
-    if !primary {
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0_f32, egui::Color32::from_white_alpha(22)),
-            egui::StrokeKind::Middle,
-        );
-    }
+        .rect_filled(rect, CornerRadius::same(255), fill);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -573,67 +526,103 @@ fn pill_action_button(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
     resp.clicked()
 }
 
-fn subtle_text_button(ui: &mut egui::Ui, label: &str) -> bool {
-    let resp = ui.add(
-        egui::Label::new(
-            RichText::new(label)
-                .size(theme::TEXT_META)
-                .color(theme::INK_FAINT),
-        )
-        .sense(Sense::click()),
-    );
-    if resp.hovered() {
-        ui.painter().line_segment(
-            [
-                egui::Pos2::new(resp.rect.min.x, resp.rect.max.y - 1.0),
-                egui::Pos2::new(resp.rect.max.x, resp.rect.max.y - 1.0),
-            ],
-            Stroke::new(1.0_f32, theme::INK_DIM),
+fn hover_remove_link(ui: &mut egui::Ui, row_hovered: bool) -> bool {
+    let font = egui::FontId::proportional(theme::TEXT_META);
+    let galley = ui
+        .painter()
+        .layout_no_wrap("Remove".to_string(), font.clone(), theme::INK_DIM);
+    let w = galley.size().x + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
+    let visible = row_hovered || resp.hovered();
+    if visible {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Remove",
+            font,
+            if resp.hovered() {
+                theme::INK
+            } else {
+                theme::INK_SOFT
+            },
         );
     }
     resp.clicked()
 }
 
-fn draw_folder_icon(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(15.0, 13.0), Sense::hover());
-    let col = theme::INK_DIM;
-    let body = egui::Rect::from_min_max(
-        egui::Pos2::new(rect.min.x + 1.0, rect.min.y + 3.0),
-        egui::Pos2::new(rect.max.x - 1.0, rect.max.y - 1.0),
+fn compact_link_btn(ui: &mut egui::Ui, label: &str) -> bool {
+    let resp = ui.add(
+        egui::Label::new(
+            RichText::new(label)
+                .size(theme::TEXT_META)
+                .color(theme::INK_SOFT),
+        )
+        .sense(Sense::click()),
     );
-    let tab = egui::Rect::from_min_max(
-        egui::Pos2::new(rect.min.x + 1.0, rect.min.y + 1.0),
-        egui::Pos2::new(rect.min.x + 7.0, rect.min.y + 4.0),
-    );
-    ui.painter()
-        .rect_filled(tab, CornerRadius::same(1), col.gamma_multiply(0.8));
-    ui.painter()
-        .rect_stroke(body, CornerRadius::same(2), Stroke::new(1.2_f32, col), egui::StrokeKind::Middle);
+    if resp.hovered() {
+        let r = resp.rect;
+        ui.painter().line_segment(
+            [Pos2::new(r.min.x, r.max.y), Pos2::new(r.max.x, r.max.y)],
+            Stroke::new(1.0_f32, theme::INK_SOFT),
+        );
+    }
+    resp.clicked()
 }
 
 fn keycap_badge(ui: &mut egui::Ui, key: &str) {
-    let font = egui::FontId::monospace(theme::TEXT_MICRO);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(key.to_string(), font.clone(), theme::INK_SOFT);
-    let w = (galley.size().x + 14.0).max(26.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(6),
-        egui::Color32::from_white_alpha(18),
-    );
+    Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(key)
+                    .size(theme::TEXT_META)
+                    .strong()
+                    .color(theme::INK),
+            );
+        });
+}
+
+fn paint_folder_icon(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+    let c = rect.center();
+    let col = theme::INK_FAINT;
+    let body = egui::Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(11.5, 8.0));
     ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(6),
-        Stroke::new(1.0_f32, egui::Color32::from_white_alpha(30)),
-        egui::StrokeKind::Middle,
+        body,
+        CornerRadius::same(2),
+        Stroke::new(1.1_f32, col),
+        egui::StrokeKind::Inside,
     );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        key,
-        font,
-        theme::INK_SOFT,
+    let tab = egui::Rect::from_min_size(body.min - egui::vec2(0.0, 2.0), egui::vec2(4.8, 2.0));
+    ui.painter()
+        .rect_filled(tab, CornerRadius::same(1), col);
+}
+
+fn hairline_divider(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.min.x, rect.center().y),
+            Pos2::new(rect.max.x, rect.center().y),
+        ],
+        Stroke::new(1.0_f32, hairline()),
     );
+    ui.add_space(8.0);
+}
+
+fn hairline_divider_tight(ui: &mut egui::Ui) {
+    ui.add_space(2.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.min.x, rect.center().y),
+            Pos2::new(rect.max.x, rect.center().y),
+        ],
+        Stroke::new(1.0_f32, hairline()),
+    );
+    ui.add_space(2.0);
 }

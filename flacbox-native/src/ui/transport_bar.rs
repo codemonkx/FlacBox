@@ -298,23 +298,34 @@ pub fn render_transport_bar(
                 );
                 let inner = pop_rect.shrink2(egui::vec2(14.0, 8.0));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
-                    ui.horizontal_centered(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        paint_pop_speaker(ui.painter(), ui.cursor().min + egui::vec2(6.0, 10.0), false);
-                        ui.add_space(14.0);
-                        let slider_w = (inner.width() - 36.0).max(60.0);
+                    let row_resp = ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let spk_col = if snap.bit_perfect {
+                            Color32::from_white_alpha(89)
+                        } else {
+                            Color32::from_white_alpha(180)
+                        };
+                        let (spk_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(14.0, 16.0), Sense::hover());
+                        paint_pop_speaker(ui.painter(), spk_rect.center(), spk_col);
                         if snap.bit_perfect {
-                            ui.label(
-                                RichText::new("Bit-Perfect 100%")
-                                    .size(11.0)
-                                    .color(theme::ACCENT_BRIGHT),
-                            );
-                        } else if let Some(v) =
-                            pop_volume_slider(ui, slider_w, snap.volume)
-                        {
+                            let (lock_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(10.0, 14.0), Sense::hover());
+                            paint_tiny_lock_glyph(ui.painter(), lock_rect.center(), spk_col);
+                        }
+                        let slider_w = (inner.width() - if snap.bit_perfect { 38.0 } else { 24.0 }).max(50.0);
+                        if let Some(v) = pop_volume_slider(
+                            ui,
+                            slider_w,
+                            if snap.bit_perfect { 1.0 } else { snap.volume },
+                            !snap.bit_perfect,
+                        ) {
                             action = Some(TransportAction::SetVolume(v));
                         }
                     });
+                    if snap.bit_perfect {
+                        row_resp.response.on_hover_text("Bit-Perfect");
+                    }
                 });
             });
         if ctx.input(|i| i.pointer.any_click()) {
@@ -378,25 +389,41 @@ fn pill_bottom_seekbar(
     None
 }
 
-fn pop_volume_slider(ui: &mut egui::Ui, width: f32, value: f32) -> Option<f32> {
+fn pop_volume_slider(
+    ui: &mut egui::Ui,
+    width: f32,
+    value: f32,
+    enabled: bool,
+) -> Option<f32> {
     let value = value.clamp(0.0, 1.0);
-    let (hit_rect, resp) =
-        ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::click_and_drag());
+    let sense = if enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let (hit_rect, resp) = ui.allocate_exact_size(egui::vec2(width, 16.0), sense);
     let track_rect = Rect::from_center_size(hit_rect.center(), egui::vec2(width, 5.0));
-    ui.painter()
-        .rect_filled(track_rect, 2.5, Color32::from_white_alpha(56));
+    ui.painter().rect_filled(
+        track_rect,
+        2.5,
+        Color32::from_white_alpha(if enabled { 56 } else { 24 }),
+    );
     if value > 0.002 {
         let fw = (width * value).max(5.0).min(width);
         ui.painter().rect_filled(
             Rect::from_min_size(track_rect.min, egui::vec2(fw, 5.0)),
             2.5,
-            Color32::WHITE,
+            if enabled {
+                Color32::WHITE
+            } else {
+                Color32::from_white_alpha(89)
+            },
         );
     }
-    if resp.hovered() || resp.dragged() {
+    if enabled && (resp.hovered() || resp.dragged()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if resp.clicked() || resp.dragged() {
+    if enabled && (resp.clicked() || resp.dragged()) {
         if let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
             return Some(((x - track_rect.min.x) / track_rect.width().max(1.0)).clamp(0.0, 1.0));
         }
@@ -404,8 +431,7 @@ fn pop_volume_slider(ui: &mut egui::Ui, width: f32, value: f32) -> Option<f32> {
     None
 }
 
-fn paint_pop_speaker(painter: &egui::Painter, c: Pos2, _high: bool) {
-    let color = Color32::from_white_alpha(180);
+fn paint_pop_speaker(painter: &egui::Painter, c: Pos2, color: Color32) {
     let body = Rect::from_center_size(Pos2::new(c.x - 3.0, c.y), egui::vec2(2.6, 4.4));
     painter.rect_filled(body, 0.6, color);
     painter.add(egui::Shape::convex_polygon(
@@ -418,6 +444,18 @@ fn paint_pop_speaker(painter: &egui::Painter, c: Pos2, _high: bool) {
         color,
         Stroke::NONE,
     ));
+}
+
+fn paint_tiny_lock_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let body = Rect::from_center_size(Pos2::new(c.x, c.y + 2.0), egui::vec2(6.5, 4.8));
+    painter.rect_filled(body, 1.0, color);
+    let shackle = Rect::from_center_size(Pos2::new(c.x, c.y - 1.4), egui::vec2(4.0, 3.6));
+    painter.rect_stroke(
+        shackle,
+        CornerRadius::same(2),
+        Stroke::new(1.1_f32, color),
+        egui::StrokeKind::Middle,
+    );
 }
 
 fn paint_tiny_lossless_wave(painter: &egui::Painter, c: Pos2) {

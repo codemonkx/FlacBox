@@ -57,10 +57,13 @@ pub struct LyricsViewState {
     sync_offset_ms: i64,
     favorite: bool,
     pending_skip_dir: i8,
+    slide_dir: f32,
+    carousel_t: f32,
+    outgoing_cover: Option<TextureHandle>,
+    last_active_cover: Option<TextureHandle>,
     current_snapshot: Option<TrackTransitionSnapshot>,
     prev_snapshot: Option<TrackTransitionSnapshot>,
     track_transition_start: Option<std::time::Instant>,
-    track_transition_dir: i8,
     bg_prev_glow: Option<(Color32, Color32)>,
     bg_curr_glow: Option<(Color32, Color32)>,
     bg_transition_start: Option<std::time::Instant>,
@@ -76,10 +79,13 @@ impl Default for LyricsViewState {
             sync_offset_ms: 0,
             favorite: false,
             pending_skip_dir: 1,
+            slide_dir: 1.0,
+            carousel_t: 1.0,
+            outgoing_cover: None,
+            last_active_cover: None,
             current_snapshot: None,
             prev_snapshot: None,
             track_transition_start: None,
-            track_transition_dir: 1,
             bg_prev_glow: None,
             bg_curr_glow: None,
             bg_transition_start: None,
@@ -180,7 +186,9 @@ pub fn render_lyrics_overlay(
         if had_prev {
             if let Some(old_snap) = state.current_snapshot.take() {
                 state.prev_snapshot = Some(old_snap);
-                state.track_transition_dir = state.pending_skip_dir;
+                state.outgoing_cover = state.last_active_cover.take();
+                state.slide_dir = if state.pending_skip_dir < 0 { -1.0 } else { 1.0 };
+                state.carousel_t = 0.0;
                 state.track_transition_start = Some(now);
             }
             let current_bg = state.bg_curr_glow.unwrap_or(target_glow);
@@ -205,6 +213,9 @@ pub fn render_lyrics_overlay(
             s.glow2 = target_glow.1;
         }
     }
+    if let Some(tex) = active_cover {
+        state.last_active_cover = Some(tex.clone());
+    }
 
     // Smooth 400ms ambient gradient crossfade
     let (glow1, glow2) = if let (Some(prev), Some(bg_start)) =
@@ -226,25 +237,26 @@ pub fn render_lyrics_overlay(
         target_glow
     };
 
-    // Smooth 260ms directional cover/metadata slide
-    let slide_ease = if let Some(t_start) = state.track_transition_start {
-        let raw = (now.duration_since(t_start).as_secs_f32() / 0.26).clamp(0.0, 1.0);
+    // Carousel Basic 300ms cubic-out horizontal slide & scale
+    let carousel_t = if let Some(t_start) = state.track_transition_start {
+        let raw = (now.duration_since(t_start).as_secs_f32() / 0.30).clamp(0.0, 1.0);
         let ease = 1.0 - (1.0 - raw).powi(3);
+        state.carousel_t = ease;
         if raw < 1.0 {
             ctx.request_repaint();
         } else {
+            state.carousel_t = 1.0;
+            state.outgoing_cover = None;
             state.prev_snapshot = None;
             state.track_transition_start = None;
         }
         ease
     } else {
+        state.carousel_t = 1.0;
         1.0
     };
-    let dir = state.track_transition_dir as f32;
-    let in_dx = 36.0 * dir * (1.0 - slide_ease);
-    let out_dx = -36.0 * dir * slide_ease;
-    let in_alpha = anim * slide_ease;
-    let out_alpha = anim * (1.0 - slide_ease);
+    let meta_in_alpha = anim * ((carousel_t - 0.25) / 0.75).clamp(0.0, 1.0);
+    let meta_out_alpha = anim * (1.0 - (carousel_t / 0.35).clamp(0.0, 1.0));
 
     let mut action = None;
     let overlay_rect = ctx.screen_rect();
@@ -326,31 +338,65 @@ pub fn render_lyrics_overlay(
                 glow1.gamma_multiply(bg_alpha * 0.25),
             );
 
-            // Outgoing track cover (directional slide out)
-            if slide_ease < 1.0 {
-                if let Some(prev) = state.prev_snapshot.as_ref() {
-                    let prev_rect = hero_rect.translate(egui::vec2(out_dx, 0.0));
+            // Clipped Horizontal Carousel Stage (24px horizontal pad, 20px inter-card gap)
+            let stride = hero_rect.width() + 20.0;
+            let carousel_clip = if carousel_t < 1.0 {
+                hero_rect.expand2(egui::vec2(24.0, 24.0))
+            } else {
+                overlay_rect
+            };
+            let carousel_painter = ui.painter().with_clip_rect(carousel_clip);
+
+            let out_x = -state.slide_dir * stride * carousel_t;
+            let out_scale = 1.0 - 0.06 * carousel_t;
+            let out_cover_alpha = 1.0 - 0.55 * carousel_t;
+
+            let in_x = state.slide_dir * stride * (1.0 - carousel_t);
+            let in_scale = 0.94 + 0.06 * carousel_t;
+            let in_cover_alpha = 0.45 + 0.55 * carousel_t;
+
+            // Outgoing cover sliding out across carousel track
+            if carousel_t < 1.0 {
+                let prev_rect = Rect::from_center_size(
+                    hero_rect.center() + egui::vec2(out_x, 0.0),
+                    hero_rect.size() * out_scale,
+                );
+                if let Some(tex) = state.outgoing_cover.as_ref() {
+                    let a = (out_cover_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    if a > 0 {
+                        paint_rounded_image(
+                            &carousel_painter,
+                            prev_rect,
+                            tex.id(),
+                            hero_radius,
+                            Color32::from_white_alpha(a),
+                        );
+                    }
+                } else if let Some(prev) = state.prev_snapshot.as_ref() {
                     paint_track_cover_art(
-                        &hero_painter,
+                        &carousel_painter,
                         ctx,
                         prev_rect,
                         prev.cover_file.as_deref(),
                         &prev.art,
-                        (1.0 - slide_ease),
+                        out_cover_alpha,
                         hero_radius,
                         covers,
                     );
                 }
             }
 
-            // Incoming / current track cover (hero morph from pill_artwork_rect -> target_art_rect)
+            // Incoming / current track cover gliding in from +/-stride -> 0.0
             if let Some(track) = current {
-                let cur_rect = hero_rect.translate(egui::vec2(in_dx, 0.0));
+                let cur_rect = Rect::from_center_size(
+                    hero_rect.center() + egui::vec2(in_x, 0.0),
+                    hero_rect.size() * in_scale,
+                );
                 if let Some(tex) = active_cover {
-                    let a = (slide_ease.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let a = (in_cover_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
                     if a > 0 {
                         paint_rounded_image(
-                            &hero_painter,
+                            &carousel_painter,
                             cur_rect,
                             tex.id(),
                             hero_radius,
@@ -359,12 +405,12 @@ pub fn render_lyrics_overlay(
                     }
                 } else {
                     paint_track_cover_art(
-                        &hero_painter,
+                        &carousel_painter,
                         ctx,
                         cur_rect,
                         track.cover_file.as_deref(),
                         &track.art,
-                        slide_ease,
+                        in_cover_alpha,
                         hero_radius,
                         covers,
                     );
@@ -388,25 +434,25 @@ pub fn render_lyrics_overlay(
                                         egui::vec2((art_size - 78.0).max(120.0), 44.0),
                                         Sense::hover(),
                                     );
-                                    if slide_ease < 1.0 {
+                                    if carousel_t < 1.0 {
                                         if let Some(prev) = state.prev_snapshot.as_ref() {
                                             paint_track_header_text(
                                                 ui.painter(),
-                                                header_rect.translate(egui::vec2(out_dx, 0.0)),
+                                                header_rect,
                                                 &prev.title,
                                                 &prev.artist,
                                                 &prev.album,
-                                                out_alpha * controls_t,
+                                                meta_out_alpha * controls_t,
                                             );
                                         }
                                     }
                                     paint_track_header_text(
                                         ui.painter(),
-                                        header_rect.translate(egui::vec2(in_dx, 0.0)),
+                                        header_rect,
                                         &track.title,
                                         &track.artist,
                                         &track.album,
-                                        in_alpha * controls_t,
+                                        meta_in_alpha * controls_t,
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),

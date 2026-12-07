@@ -62,6 +62,7 @@ pub struct AlbumInfo {
     pub codec: String,
     pub art: String,
     pub cover_file: Option<String>,
+    pub is_hires: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -524,27 +525,74 @@ pub fn format_codec_badge(codec: &str) -> String {
     }
 }
 
+fn normalize_album_key_title(raw: &str) -> String {
+    let lower = raw.trim().to_lowercase();
+    let stripped = [
+        "(original motion picture soundtrack)",
+        "[original motion picture soundtrack]",
+        "(original background score)",
+        "[original background score]",
+        "(original soundtrack)",
+        "- original motion picture soundtrack",
+    ]
+    .iter()
+    .fold(lower, |acc, s| acc.replace(s, ""));
+    stripped
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn primary_artist_key(raw: &str) -> String {
+    let base = raw
+        .split([',', '&', ';'])
+        .next()
+        .unwrap_or(raw)
+        .split(" feat.")
+        .next()
+        .unwrap_or(raw)
+        .split(" ft.")
+        .next()
+        .unwrap_or(raw);
+    base.trim().to_lowercase()
+}
+
 pub fn build_albums(tracks: &[ScannedTrack]) -> Vec<AlbumInfo> {
-    let mut map: HashMap<String, AlbumInfo> = HashMap::new();
-    let mut order: Vec<String> = Vec::new();
+    let mut map: HashMap<(String, String), AlbumInfo> = HashMap::new();
+    let mut order: Vec<(String, String)> = Vec::new();
 
     for t in tracks {
-        let key = t.album.trim().to_lowercase();
+        let norm_title = normalize_album_key_title(&t.album);
+        let artist_src = t.album_artist.as_deref().unwrap_or(&t.artist);
+        let norm_artist = primary_artist_key(artist_src);
+        let key = (norm_title, norm_artist);
+        let hires = t.bitrate.is_some_and(|b| b > 1500)
+            || t.codec.to_lowercase().contains("dsd")
+            || t.codec.to_lowercase().contains("24");
         let entry = map.entry(key.clone()).or_insert_with(|| {
             order.push(key.clone());
             AlbumInfo {
                 id: t.album.clone(),
                 title: t.album.clone(),
-                artist: t.album_artist.clone().unwrap_or_else(|| t.artist.clone()),
+                artist: t.album_artist.clone().unwrap_or_else(|| {
+                    t.artist
+                        .split([',', '&'])
+                        .next()
+                        .unwrap_or(&t.artist)
+                        .trim()
+                        .to_string()
+                }),
                 track_count: 0,
                 duration_ms: 0,
                 codec: format_codec_badge(&t.codec),
                 art: t.art.clone(),
                 cover_file: t.cover_file.clone(),
+                is_hires: hires,
             }
         });
         entry.track_count += 1;
         entry.duration_ms += t.duration_ms;
+        entry.is_hires |= hires;
         if entry.cover_file.is_none() && t.cover_file.is_some() {
             entry.cover_file = t.cover_file.clone();
         }

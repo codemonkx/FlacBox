@@ -36,8 +36,12 @@ pub fn render_songs_view(
 
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show_rows(ui, 46.0, tracks.len(), |ui, row_range| {
+                .show_rows(ui, 46.0, tracks.len() + 1, |ui, row_range| {
                     for idx in row_range {
+                        if idx >= tracks.len() {
+                            ui.add_space(76.0);
+                            continue;
+                        }
                         let track = &tracks[idx];
                         let is_active = current_path == Some(track.path.as_str());
                         if render_track_row(ui, ctx, track, None, is_active, covers) {
@@ -143,8 +147,12 @@ pub fn render_artists_view(
                         egui::ScrollArea::vertical()
                             .id_salt("artists_right")
                             .auto_shrink([false, false])
-                            .show_rows(ui, 46.0, matching.len(), |ui, row_range| {
+                            .show_rows(ui, 46.0, matching.len() + 1, |ui, row_range| {
                                 for idx in row_range {
+                                    if idx >= matching.len() {
+                                        ui.add_space(76.0);
+                                        continue;
+                                    }
                                     let track = matching[idx];
                                     let is_active = current_path == Some(track.path.as_str());
                                     if render_track_row(ui, ctx, track, None, is_active, covers) {
@@ -234,8 +242,12 @@ pub fn render_search_results(
 
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show_rows(ui, 46.0, matching_tracks.len(), |ui, row_range| {
+                .show_rows(ui, 46.0, matching_tracks.len() + 1, |ui, row_range| {
                     for idx in row_range {
+                        if idx >= matching_tracks.len() {
+                            ui.add_space(76.0);
+                            continue;
+                        }
                         let track = matching_tracks[idx];
                         let is_active = current_path == Some(track.path.as_str());
                         if render_track_row(ui, ctx, track, None, is_active, covers) {

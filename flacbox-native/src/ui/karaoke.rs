@@ -190,7 +190,7 @@ impl Cfg {
                 (r * 10.0, 10.0)
             }
             None => {
-                let size = 48.0 * s.size.clamp(0.6, 1.6);
+                let size = 48.0 * s.size.clamp(0.45, 1.6);
                 (size, size / 3.0)
             }
         };
@@ -217,13 +217,10 @@ impl Cfg {
         let wave = css.as_ref().and_then(|c| c.letter_wave).unwrap_or([0.05, 0.02, 0.9, 1.11]);
         // The app's own look: a letter rises by the preset's lift and stays there, so
         // the words already sung sit above the line being sung.
-        let (crest, settle) = if css.is_some() { (wave[0], wave[1]) } else { (s.lift.clamp(0.0, 8.0) / size, s.lift.clamp(0.0, 8.0) / size) };
+        let (crest, settle) = if css.is_some() { (wave[0], wave[1]) } else { (0.0, 0.0) };
         let (glow_alpha, long_glow_alpha) = match css.as_ref().and_then(|c| c.glow_alpha) {
             Some(a) => (a, css.as_ref().and_then(|c| c.long_word_glow_alpha).unwrap_or(a)),
-            // A look without a glow setting of its own glows only as much as its preset
-            // asks, and by the held ramp: every sung word gets two fifths of it, words
-            // sung long ride it the rest of the way in (am-lyrics' intensive glow).
-            None => (glow * 0.4, glow),
+            None => (glow, glow),
         };
         // Intensive glow, the listener's own: the drop-shadow reaches further out and
         // burns harder, up to full, with the held ramp riding the strength as well.
@@ -233,7 +230,7 @@ impl Cfg {
         } else {
             (glow_alpha, long_glow_alpha)
         };
-        let pad = css.as_ref().and_then(|c| c.padding_inline).map_or((0.0, 0.0), |p| (p[0] * rem / 10.0, p[1] * rem / 10.0));
+        let pad = css.as_ref().and_then(|c| c.padding_inline).map_or((18.0, 32.0), |p| (p[0] * rem / 10.0, p[1] * rem / 10.0));
         Self {
             font: theme::effective_font(&s.font),
             weight,
@@ -241,16 +238,16 @@ impl Cfg {
             active: super::karaoke_compat::preset::paint(&s.sung_color, accent),
             inactive_alpha: s.active_alpha,
             glow: super::karaoke_compat::preset::paint(&s.glow_color, accent),
-            glow_rem: if css.is_some() { 0.8 * (1.0 + k) } else { 0.8 * (1.0 + glow + 1.6 * k) },
-            scale: 0.95,
-            active_scale: s.active_scale.max(1.0),
+            glow_rem: if css.is_some() { 0.8 * (1.0 + k) } else if k > 0.0 { 0.8 * (1.0 + glow + 1.6 * k) } else { 4.0 / rem.max(1.0) },
+            scale: 1.0,
+            active_scale: 1.0,
             padding: rem * 2.0 * (s.line_gap / 0.6).clamp(0.2, 3.0),
             target_ratio: s.anchor.clamp(0.1, 0.7),
             centered,
             fill: s.fill,
             wave_crest: crest,
             wave_settle: settle,
-            emphasis: wave[3],
+            emphasis: if css.is_some() { wave[3] } else { 1.0 },
             upcoming_alpha: s.inactive_alpha,
             falloff: s.falloff,
             min_alpha: s.min_alpha,
@@ -625,7 +622,7 @@ fn build_block(fonts: &Fonts, cfg: &Cfg, l: &Line, index: usize, width: f32, rom
     // it about its aligned edge: wrapped at full width, a sung line ran off the side.
     let full_w = (width - em * 0.5).max(40.0);
     let content_w = (full_w / cfg.max_scale()).max(40.0);
-    let line_h = em * 1.333;
+    let line_h = em * 1.28;
     let mut y = cfg.padding;
     let mut block = Block {
         line: Some(index),
@@ -812,6 +809,8 @@ pub struct View {
     layout: Option<Layout>,
     states: Vec<LineState>,
     scroll_top: f32,
+    target_scroll_y: f32,
+    scroll_vel: f32,
     scroll_set: bool,
     scrolls: Vec<ScrollAnim>,
     shifts: Vec<Vec<Shift>>,
@@ -998,7 +997,7 @@ impl View {
         // A line taller than the view would run off the bottom while it's sung: how far
         // down it the singing is (the latest word's row, or for a line-synced line, as far
         // as its time has gone), so the view pages down with it.
-        let line_h = cfg.size * 1.333;
+        let line_h = cfg.size * 1.28;
         let sung_y = |i: usize| -> Option<f32> {
             let b = &layout.blocks[i];
             if b.height <= view_h || scroll_time < b.start {
@@ -1051,14 +1050,13 @@ impl View {
             let top = top.clamp(0.0, max_scroll);
             if !self.scroll_set {
                 self.scroll_top = top;
+                self.target_scroll_y = top;
+                self.scroll_vel = 0.0;
                 self.scroll_set = true;
                 self.light_scroll.snap(top, f.now);
-            } else if (top - self.scroll_top).abs() > 2.0 {
-                self.scrolls.push(ScrollAnim { start: f.now, delta: top - self.scroll_top, active: last });
-                // The light renderer's one spring: the duration the active line's own
-                // move takes there (it staggers nothing).
+            } else if (top - self.target_scroll_y).abs() > 1.0 {
+                self.target_scroll_y = top;
                 self.light_scroll.set(top, f.now, scroll_duration(0, top - self.scroll_top), 0.0);
-                self.scroll_top = top;
             }
             self.last_scroll = active.clone();
         }
@@ -1068,12 +1066,31 @@ impl View {
         let wheel = if hovered { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
         if wheel != 0.0 {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
+            self.target_scroll_y = self.scroll_top;
+            self.scroll_vel = 0.0;
             self.user_until = f.now + USER_SCROLL_RESUME;
             self.scrolls.clear();
             // The reader's hand is on the sheet: the light renderer follows it exactly.
             self.light_scroll.snap(self.scroll_top, f.now);
         }
         let user = f.now < self.user_until;
+
+        // Frame-rate-independent critically damped spring for smooth vertical scrolling.
+        if !user && self.scroll_set {
+            let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.05);
+            let omega = 10.5_f32;
+            let x = self.scroll_top - self.target_scroll_y;
+            let exp = (-omega * dt).exp();
+            let temp = (self.scroll_vel + omega * x) * dt;
+            self.scroll_vel = (self.scroll_vel - omega * temp) * exp;
+            self.scroll_top = self.target_scroll_y + (x + temp) * exp;
+            if (self.target_scroll_y - self.scroll_top).abs() <= 0.1 && self.scroll_vel.abs() <= 0.5 {
+                self.scroll_top = self.target_scroll_y;
+                self.scroll_vel = 0.0;
+            } else {
+                animating = true;
+            }
+        }
 
         // Scroll animations: per line, eased from where it was.
         self.scrolls.retain(|a| f.now - a.start < 2.0);
@@ -1169,25 +1186,15 @@ impl View {
                 animating |= s.opacity.moving(f.now) || s.blur.moving(f.now);
                 (cfg.inactive_alpha, s.opacity.value(f.now), s.blur.value(f.now))
             } else {
-                let rel = active_line.map_or(1, |a| i as isize - a as isize);
-                let past = rel < 0;
-                let dist = rel.unsigned_abs() as f32;
-                let upcoming = (cfg.upcoming_alpha - dist.min(6.0) * cfg.falloff).max(cfg.min_alpha.min(cfg.upcoming_alpha));
+                let past = active_line.is_some_and(|a| i < a);
                 let reveal = theme::anim_bool(&ctx, "lyr-reveal", user, 0.3);
-                let dim = if sung_now || rel == 0 {
-                    cfg.inactive_alpha
-                } else if past {
-                    lerp(cfg.past_alpha.unwrap_or(upcoming), upcoming, reveal)
-                } else {
-                    upcoming
-                };
-                let dim = theme::anim(&ctx, ("lyr-dim", f.key, i), dim, 0.3);
+                let dim = cfg.inactive_alpha;
                 let blur_on = match cfg.blur_scope {
                     BlurScope::All => true,
                     BlurScope::Past => past,
                     BlurScope::Upcoming => !past || reveal > 0.0,
                 };
-                let target = if cfg.blur > 0.0 && blur_on && !sung_now && rel != 0 { (cfg.blur * (1.0 + 0.35 * (dist - 1.0).clamp(0.0, 3.0))).min(9.0) } else { 0.0 };
+                let target = if cfg.blur > 0.0 && blur_on && !sung_now { cfg.blur } else { 0.0 };
                 let s = &mut self.states[i];
                 s.blur.set(target, f.now, 0.35, 0.0);
                 animating |= s.blur.moving(f.now);
@@ -1206,7 +1213,7 @@ impl View {
                 scale = lerp(cfg.scale, h, EASE.at(k));
             }
             if st.selected && t >= b.start && t < b.start + SCALE_DURATION {
-                // Kept: only while playing — paused, the scale-in doesn't move.
+                animating |= f.playing;
             }
             let origin = transform_origin(block_rect, b.align, content.x);
             let xf = Xf { origin, scale, content };
@@ -1224,32 +1231,43 @@ impl View {
             if b.instrumental {
                 paint_instrumental(&painter, &cfg, b, &xf, t, line_w - cfg.size * 0.5);
             } else {
-                // A line being sung comes in sharp over its blurred copy as that clears: the copy
-                // can't show words lit, and they'd all turn up at once when the blur ran out.
-                let sharp = if blur <= 0.05 {
-                    1.0
-                } else if sung_now || st.selected {
-                    // Against the most it can have been blurred by: the theme's own blur, or
-                    // what its rules gave the lines around this one.
-                    let from = if let Some(css) = &cfg.css {
-                        [css.upcoming.map(|u| u[1]), css.past.map(|p| p[1])].into_iter().flatten().fold(cfg.blur.max(0.05), f32::max)
-                    } else {
-                        cfg.blur.max(0.05)
-                    };
-                    1.0 - (blur / from).clamp(0.0, 1.0)
+                // Prevent alpha-blending dips during crossfade:
+                // - Keep the blurred TextureHandle at full resting tint (dim = 0.34) underneath
+                //   while crisp #FFFFFF active text fades in cleanly over 120ms (and while exiting).
+                // - Only fade out the blurred texture after active text reaches full opacity.
+                let fade_in_p = if sung_now {
+                    ((t - b.start) / 0.12).clamp(0.0, 1.0) as f32
                 } else {
                     0.0
                 };
-                if blur > 0.05 {
-                    // `filter: blur()` on the whole line: its text, romanization and translation.
-                    let r = (blur * 2.0).round() / 2.0;
-                    // What the image shows besides the radius and scale `blurred_line` checks:
-                    // the line's wrap and text size. The fade is applied when the image is
-                    // drawn, never baked into it — Sonora's way — so a line dimming or
-                    // sharpening keeps its picture instead of being blurred again per step.
-                    let line_key = (hash((f.key, ppp.to_bits())), i);
-                    // What goes in the image is only gathered when it has to be made.
-                    let made = self.glow.cached_line(&ctx, line_key, r, scale).or_else(|| {
+                let exit_p = if let Some(e) = st.exit {
+                    (1.0 - (f.now - e) / 0.25).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                let active_text_alpha = if sung_now {
+                    EASE.at(fade_in_p)
+                } else if st.exit.is_some() {
+                    EASE.at(exit_p)
+                } else {
+                    0.0
+                };
+                let blur_under_alpha = if sung_now {
+                    if fade_in_p < 1.0 {
+                        1.0
+                    } else {
+                        (1.0 - ((t - b.start - 0.12) / 0.12).clamp(0.0, 1.0) as f32).max(0.0)
+                    }
+                } else {
+                    1.0
+                };
+                if blur > 0.05 && blur_under_alpha > 0.001 {
+                    // Cache blurred line textures once per (track, wrap_width, ppp, line_index)
+                    // at the resting blur radius and resting scale so line transitions never
+                    // re-run CPU Gaussian blur (`rasterize_glow`) or upload new textures.
+                    let r_static = (cfg.blur.max(0.5) * 2.0).round() / 2.0;
+                    let line_key = (hash((f.key, layout.width.round() as i32, ppp.to_bits())), i);
+                    let made = self.glow.cached_line(&ctx, line_key, r_static, cfg.scale).or_else(|| {
                         let deco_words: Vec<(&Word, f32)> = b
                             .decos
                             .iter()
@@ -1273,23 +1291,24 @@ impl View {
                         let words: Vec<(&Word, f32)> = b.words.iter().map(|w| (w, if w.bg { 0.78 } else { 1.0 })).chain(deco_words).collect();
                         // The romanization pill is part of the line, so it's blurred with it.
                         let pills: Vec<(Rect, f32, f32)> = b.decos.iter().filter(|d| d.pill).map(|d| (d.rect, cfg.rem(), 1.0)).collect();
-                        self.glow.blurred_line(&ctx, line_key, r, &words, &texts, &pills, scale, atlas, ppp)
+                        self.glow.blurred_line(&ctx, line_key, r_static, &words, &texts, &pills, cfg.scale, atlas, ppp)
                     });
                     if let Some((tex, rr, uv)) = made {
-                        // Rendered at the line's scale; snapped so it lands 1:1 on screen pixels.
+                        // Rendered at resting scale; `xf.rect(rr)` scales smoothly on GPU during transitions.
                         let to = xf.rect(rr);
                         let snapped = (to.min.to_vec2() * ppp).round() / ppp;
-                        painter.image(tex, to.translate(snapped - to.min.to_vec2()), uv, theme::with_alpha(Color32::WHITE, dim * opacity * (1.0 - sharp)));
+                        let tint_a = ((dim * opacity * blur_under_alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
+                        painter.image(tex, to.translate(snapped - to.min.to_vec2()), uv, Color32::from_white_alpha(tint_a));
                     }
-                    animating |= st.exit.is_some();
+                    animating |= st.exit.is_some() || (sung_now && t < b.start + 0.25);
                 }
-                if sharp > 0.0 {
-                    let opacity = opacity * sharp;
-                    let lit = LitState::new(&cfg, st, t, f.now, sung_now || st.selected);
-                    paint_words(&painter, &cfg, &b.words, &b.groups, &xf, &lit, dim, opacity, atlas, &mut glow_work, &mut self.glyphs, (f.key, i, 0));
+                if active_text_alpha > 0.001 || blur <= 0.05 {
+                    let sharp_op = if blur <= 0.05 { opacity } else { opacity * active_text_alpha };
+                    let lit = LitState::new(&cfg, st, t, f.now, sung_now);
+                    paint_words(&painter, &cfg, &b.words, &b.groups, &xf, &lit, dim, sharp_op, atlas, &mut glow_work, &mut self.glyphs, (f.key, i, 0));
                     for (k, d) in b.decos.iter().enumerate() {
                         let dxf = xf;
-                        let a = opacity;
+                        let a = sharp_op;
                         if d.pill {
                             let r = dxf.rect(d.rect);
                             let radius = (cfg.rem() * scale).min(255.0) as u8;
@@ -1404,9 +1423,14 @@ impl View {
         } else {
             let glow = std::mem::take(&mut self.glow);
             *self = Self { glow, ..Default::default() };
+            self.glow.lines.clear();
             self.states = vec![LineState::default(); blocks.len()];
             self.shifts = vec![Vec::new(); blocks.len()];
         }
+        // Pre-warm the font atlas snapshot once per layout/track so no full-atlas
+        // copy happens mid-transition.
+        let atlas_size = ui.ctx().fonts(|fv| fv.font_image_size());
+        let _ = self.glow.atlas(ui.ctx(), atlas_size, &[]);
         self.layout = Some(Layout { key, width, blocks, pad_top, content_h: pad_top + content + pad_bottom, richsync });
     }
 }
@@ -2358,8 +2382,10 @@ impl Glow {
                 painter.set(j.layer, Shape::mesh(mesh));
             }
         }
-        let gone: Vec<Slot> = (self.textures.extract_if(|_, (_, used, ..)| now - *used >= 1.0).map(|(_, (s, ..))| s))
-            .chain(self.lines.extract_if(|_, (.., used)| now - *used >= 4.0).map(|(_, (s, ..))| s))
+        let gone: Vec<Slot> = self
+            .textures
+            .extract_if(|_, (_, used, ..)| now - *used >= 1.0)
+            .map(|(_, (s, ..))| s)
             .collect();
         for s in gone {
             self.recycle(s);
@@ -2553,7 +2579,7 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
         .iter()
         .map(|v| {
             let a = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            Color32::from_rgba_premultiplied(a, a, a, a)
+            Color32::from_white_alpha(a)
         })
         .collect();
     let img = ColorImage { size: [w, h], pixels };
@@ -2702,7 +2728,7 @@ fn paint_instrumental(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t:
         Align::Right => content_w - total,
         Align::Center => (content_w - total) * 0.5,
     };
-    let cy = cfg.padding + em * 1.333 * 0.5;
+    let cy = cfg.padding + em * 1.28 * 0.5;
     let mid = x0 + total * 0.5;
     let into = t - b.start;
     let (exit_start, exit_len, step) = gap_times(b.start, b.dur);

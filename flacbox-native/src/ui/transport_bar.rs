@@ -1,13 +1,11 @@
-use egui::{CornerRadius, Pos2, Rect, RichText, Sense, Stroke, ViewportCommand};
+use egui::{Align2, Color32, CornerRadius, Frame, Order, Pos2, Rect, RichText, Sense, Stroke};
 
 use crate::audio::AudioSnapshot;
-use crate::library_store::{format_codec_badge, format_duration, ScannedTrack};
+use crate::library_store::ScannedTrack;
 
 use super::{
     album_art::{paint_art_variant, paint_rounded_image, ArtVariant, CoverSize, CoverTextureCache},
-    sliders::pill_slider,
     theme,
-    window_controls::render_window_controls,
 };
 
 pub enum TransportAction {
@@ -24,8 +22,8 @@ pub enum TransportAction {
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_transport_bar(
-    ui: &mut egui::Ui,
     ctx: &egui::Context,
+    content_rect: Rect,
     current: Option<&ScannedTrack>,
     snap: &AudioSnapshot,
     shuffle: bool,
@@ -35,319 +33,752 @@ pub fn render_transport_bar(
     covers: &mut CoverTextureCache,
 ) -> Option<TransportAction> {
     let mut action = None;
-    let bar_rect = ui.max_rect();
 
-    // Drag background behind controls
-    let bg_resp = ui.interact(bar_rect, ui.id().with("top_bar_drag"), Sense::drag());
-    if bg_resp.drag_started() {
-        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-    }
+    let pill_w = (content_rect.width() - 48.0).clamp(480.0, 620.0);
+    let pill_h = 54.0_f32;
+    let sidebar_w = content_rect.min.x;
 
-    let inner = bar_rect.shrink2(egui::vec2(16.0, 6.0));
-    let left_w = 176.0_f32;
-    let right_w = 340.0_f32;
-    let avail_center = (inner.width() - left_w - right_w - 24.0).max(200.0);
-    let center_w = avail_center.clamp(220.0, 460.0);
+    let fav_id = egui::Id::new("floating_pill_favorite");
+    let vol_pop_id = egui::Id::new("floating_pill_vol_open");
+    let mut favorited = ctx.data_mut(|d| d.get_temp::<bool>(fav_id).unwrap_or(false));
+    let mut vol_open = ctx.data_mut(|d| d.get_temp::<bool>(vol_pop_id).unwrap_or(false));
+    let mut vol_anchor_center = Pos2::ZERO;
+    let mut actual_pill_rect = Rect::NOTHING;
 
-    let left_rect = Rect::from_min_size(inner.min, egui::vec2(left_w, inner.height()));
-    let center_x = (inner.center().x - center_w * 0.5)
-        .max(left_rect.max.x + 12.0)
-        .min(inner.max.x - right_w - center_w - 12.0);
-    let center_rect = Rect::from_min_size(
-        Pos2::new(center_x, inner.min.y + 1.0),
-        egui::vec2(center_w, inner.height() - 2.0),
-    );
-    let right_rect = Rect::from_min_size(
-        Pos2::new(inner.max.x - right_w, inner.min.y),
-        egui::vec2(right_w, inner.height()),
-    );
+    egui::Area::new(egui::Id::new("floating_player_pill"))
+        .order(Order::Foreground)
+        .anchor(Align2::CENTER_BOTTOM, egui::vec2(sidebar_w * 0.5, -18.0))
+        .show(ctx, |ui| {
+            Frame::NONE.show(ui, |ui| {
+                let (pill_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(pill_w, pill_h), Sense::hover());
+                actual_pill_rect = pill_rect;
 
-    // 1. Left: Transport buttons
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left_rect), |ui| {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if icon_pill_btn(ui, "⇄", shuffle, "Shuffle") {
+            // Soft ambient drop shadow beneath the floating pill
+            for (expand_x, y_off, alpha) in [
+                (8.0_f32, 10.0_f32, 0.16_f32),
+                (4.0_f32, 5.0_f32, 0.22_f32),
+                (1.0_f32, 2.0_f32, 0.26_f32),
+            ] {
+                let s_rect = pill_rect
+                    .expand2(egui::vec2(expand_x, 2.0))
+                    .translate(egui::vec2(0.0, y_off));
+                ui.painter().rect_filled(
+                    s_rect,
+                    CornerRadius::same(29),
+                    Color32::from_black_alpha((alpha * 255.0).round() as u8),
+                );
+            }
+
+            // Frosted dark glass capsule
+            ui.painter().rect_filled(
+                pill_rect,
+                CornerRadius::same(27),
+                Color32::from_rgba_unmultiplied(34, 34, 38, 232),
+            );
+            ui.painter().rect_stroke(
+                pill_rect,
+                CornerRadius::same(27),
+                Stroke::new(1.0_f32, Color32::from_white_alpha(26)),
+                egui::StrokeKind::Inside,
+            );
+
+            // Disable label text selection inside the pill
+            ui.style_mut().interaction.selectable_labels = false;
+
+            let inner = pill_rect.shrink2(egui::vec2(14.0, 6.0));
+            let left_w = 138.0_f32;
+            let right_w = 152.0_f32;
+            let center_w = (inner.width() - left_w - right_w - 20.0).clamp(160.0, 240.0);
+
+            let left_rect = Rect::from_min_size(inner.min, egui::vec2(left_w, inner.height()));
+            let center_rect = Rect::from_min_size(
+                Pos2::new(left_rect.max.x + 10.0, inner.min.y),
+                egui::vec2(center_w, inner.height()),
+            );
+            let right_rect = Rect::from_min_size(
+                Pos2::new(inner.max.x - right_w, inner.min.y),
+                egui::vec2(right_w, inner.height()),
+            );
+
+            // 1. Left Transport Cluster (5 borderless Apple Music vector controls)
+            let yc = left_rect.center().y;
+            let mut tx = left_rect.min.x + 10.0;
+            let step = 27.5_f32;
+            if pill_shuffle_btn(ui, Pos2::new(tx, yc), shuffle) {
                 action = Some(TransportAction::ToggleShuffle);
             }
-            if icon_pill_btn(ui, "⏮", false, "Previous") {
+            tx += step;
+            if pill_skip_btn(ui, Pos2::new(tx, yc), false) {
                 action = Some(TransportAction::Prev);
             }
-            if play_btn(ui, snap.playing) {
+            tx += step;
+            if pill_play_pause_btn(ui, Pos2::new(tx, yc), snap.playing) {
                 action = Some(TransportAction::TogglePlay);
             }
-            if icon_pill_btn(ui, "⏭", false, "Next") {
+            tx += step;
+            if pill_skip_btn(ui, Pos2::new(tx, yc), true) {
                 action = Some(TransportAction::Next);
             }
-            let repeat_label = if repeat == "one" { "↻1" } else { "↻" };
-            if icon_pill_btn(ui, repeat_label, repeat != "off", "Repeat") {
+            tx += step;
+            if pill_repeat_btn(ui, Pos2::new(tx, yc), repeat) {
                 action = Some(TransportAction::CycleRepeat);
             }
-        });
-    });
 
-    // 2. Center: Track Pill + Seekbar
-    ui.painter()
-        .rect_filled(center_rect, CornerRadius::same(10), theme::GLASS_SOFT);
-    ui.painter().rect_stroke(
-        center_rect,
-        CornerRadius::same(10),
-        Stroke::new(1.0_f32, theme::LINE),
-        egui::StrokeKind::Middle,
-    );
-
-    let pill_inner = center_rect.shrink2(egui::vec2(8.0, 4.0));
-    let art_rect = Rect::from_min_size(
-        Pos2::new(pill_inner.min.x, pill_inner.center().y - 18.0),
-        egui::vec2(36.0, 36.0),
-    );
-    if let Some(track) = current {
-        if let Some(cf) = track.cover_file.as_deref() {
-            if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
-                paint_rounded_image(ui.painter(), art_rect, tex, 6.0, theme::INK);
-            } else {
-                paint_art_variant(
-                    ui.painter(),
-                    art_rect,
-                    ArtVariant::from_str(&track.art),
-                    6.0,
-                );
+            // 2. Center Track Info + Integrated Bottom Progress Bar
+            let art_rect = Rect::from_min_size(
+                Pos2::new(center_rect.min.x, center_rect.center().y - 19.0),
+                egui::vec2(38.0, 38.0),
+            );
+            let art_resp = ui.interact(art_rect, ui.id().with("pill_art_lyrics"), Sense::click());
+            if art_resp.hovered() && current.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-        } else {
-            paint_art_variant(
-                ui.painter(),
-                art_rect,
-                ArtVariant::from_str(&track.art),
-                6.0,
-            );
-        }
-    } else {
-        ui.painter().rect_filled(art_rect, 6.0, theme::RAISED);
-    }
-
-    let info_rect = Rect::from_min_max(
-        Pos2::new(art_rect.max.x + 10.0, pill_inner.min.y),
-        pill_inner.max,
-    );
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(info_rect), |ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-
-            // Top row: strictly clipped title/artist on left + fixed badge on right
-            let top_row_rect = Rect::from_min_size(
-                ui.cursor().min,
-                egui::vec2(info_rect.width(), 16.0),
-            );
-            ui.allocate_rect(top_row_rect, Sense::hover());
-
-            let badge_w = 88.0;
-            let title_rect = Rect::from_min_size(
-                top_row_rect.min,
-                egui::vec2((top_row_rect.width() - badge_w - 6.0).max(40.0), 16.0),
-            );
-            let badge_rect = Rect::from_min_size(
-                Pos2::new(top_row_rect.max.x - badge_w, top_row_rect.min.y),
-                egui::vec2(badge_w, 16.0),
-            );
-
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(title_rect), |ui| {
-                ui.set_clip_rect(title_rect);
-                if let Some(track) = current {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{} — {}", track.title, track.artist))
-                                .size(theme::TEXT_META)
-                                .strong()
-                                .color(theme::INK),
-                        )
-                        .truncate(),
-                    );
-                } else {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("No track selected")
-                                .size(theme::TEXT_META)
-                                .color(theme::INK_DIM),
-                        )
-                        .truncate(),
-                    );
-                }
-            });
-
-            if let Some(track) = current {
-                let badge = if snap.bit_perfect {
-                    if let Some(sr) = snap.sample_rate {
-                        format!("BIT-PERFECT {}k", sr as f32 / 1000.0)
-                    } else {
-                        "BIT-PERFECT".to_string()
-                    }
-                } else {
-                    format_codec_badge(&track.codec)
-                };
-                let badge_color = if snap.bit_perfect {
-                    theme::ACCENT_BRIGHT
-                } else {
-                    theme::CODEC
-                };
-                ui.painter().text(
-                    Pos2::new(badge_rect.max.x, badge_rect.center().y),
-                    egui::Align2::RIGHT_CENTER,
-                    badge,
-                    egui::FontId::proportional(10.0),
-                    badge_color,
-                );
-            }
-
-            // Bottom row: elapsed + pill seekbar + remaining
-            let dur_ms = snap
-                .duration_ms
-                .or_else(|| current.map(|t| t.duration_ms))
-                .unwrap_or(0);
-            let pos_ms = snap.position_ms.min(dur_ms.max(snap.position_ms));
-            let progress = if dur_ms > 0 {
-                pos_ms as f32 / dur_ms as f32
-            } else {
-                0.0
-            };
-
-            let bot_row_rect = Rect::from_min_size(
-                Pos2::new(info_rect.min.x, top_row_rect.max.y + 1.0),
-                egui::vec2(info_rect.width(), 16.0),
-            );
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bot_row_rect), |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(
-                        RichText::new(format_duration(pos_ms))
-                            .size(10.0)
-                            .color(theme::INK_FAINT),
-                    );
-                    let seek_w = (ui.available_width() - 40.0).max(60.0);
-                    if let Some(frac) = pill_slider(
-                        ui,
-                        "top_seek",
-                        seek_w,
-                        progress,
-                        current.is_some() && dur_ms > 0,
-                    ) {
-                        action = Some(TransportAction::SeekMs(
-                            (frac * dur_ms as f32).round() as u64,
-                        ));
-                    }
-                    let rem = dur_ms.saturating_sub(pos_ms);
-                    ui.label(
-                        RichText::new(format!("-{}", format_duration(rem)))
-                            .size(10.0)
-                            .color(theme::INK_FAINT),
-                    );
-                });
-            });
-        });
-    });
-
-    // 3. Right: Volume pill + Lyrics + Up Next + WindowControls pinned flush right
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right_rect), |ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            render_window_controls(ui, ctx);
-            ui.add_space(6.0);
-
-            if toggle_chip(ui, "Up Next", queue_open) {
-                action = Some(TransportAction::ToggleQueue);
-            }
-            if toggle_chip(ui, "Lyrics", lyrics_open) {
+            if art_resp.clicked() && current.is_some() {
                 action = Some(TransportAction::ToggleLyrics);
             }
-
-            ui.add_space(4.0);
-            if snap.bit_perfect {
-                ui.label(
-                    RichText::new("Bit-Perfect")
-                        .size(11.0)
-                        .strong()
-                        .color(theme::ACCENT_BRIGHT),
-                );
-            } else if let Some(v) = pill_slider(ui, "top_vol", 82.0, snap.volume, true) {
-                action = Some(TransportAction::SetVolume(v));
+            if let Some(track) = current {
+                if let Some(cf) = track.cover_file.as_deref() {
+                    if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
+                        paint_rounded_image(ui.painter(), art_rect, tex, 7.0, Color32::WHITE);
+                    } else {
+                        paint_art_variant(
+                            ui.painter(),
+                            art_rect,
+                            ArtVariant::from_str(&track.art),
+                            7.0,
+                        );
+                    }
+                } else {
+                    paint_art_variant(
+                        ui.painter(),
+                        art_rect,
+                        ArtVariant::from_str(&track.art),
+                        7.0,
+                    );
+                }
+            } else {
+                ui.painter().rect_filled(art_rect, 7.0, theme::RAISED);
             }
+
+            let text_left = art_rect.max.x + 10.0;
+            let text_w = (center_rect.max.x - text_left).max(60.0);
+            let text_top = center_rect.min.y + 2.0;
+
+            if let Some(track) = current {
+                let title_rect =
+                    Rect::from_min_size(Pos2::new(text_left, text_top), egui::vec2(text_w - 22.0, 16.0));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(title_rect), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&track.title)
+                                .size(13.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .truncate(),
+                    );
+                });
+                // Subtle Lossless waveform badge at top-right of title row
+                paint_tiny_lossless_wave(
+                    ui.painter(),
+                    Pos2::new(center_rect.max.x - 10.0, text_top + 8.0),
+                );
+
+                let artist_rect = Rect::from_min_size(
+                    Pos2::new(text_left, text_top + 16.0),
+                    egui::vec2(text_w, 15.0),
+                );
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(artist_rect), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&track.artist)
+                                .size(12.0)
+                                .color(Color32::from_white_alpha(153)), // 0.60
+                        )
+                        .truncate(),
+                    );
+                });
+
+                // Integrated bottom progress bar (2.5px -> 4.5px on hover/drag)
+                let dur_ms = snap.duration_ms.unwrap_or(track.duration_ms);
+                let pos_ms = snap.position_ms.min(dur_ms.max(snap.position_ms));
+                let progress = if dur_ms > 0 {
+                    pos_ms as f32 / dur_ms as f32
+                } else {
+                    0.0
+                };
+                let bar_hit_rect = Rect::from_min_size(
+                    Pos2::new(text_left, center_rect.max.y - 7.0),
+                    egui::vec2(text_w, 9.0),
+                );
+                if let Some(frac) = pill_bottom_seekbar(
+                    ui,
+                    "floating_pill_seek",
+                    bar_hit_rect,
+                    progress,
+                    dur_ms > 0,
+                ) {
+                    action = Some(TransportAction::SeekMs(
+                        (frac * dur_ms as f32).round() as u64,
+                    ));
+                }
+            } else {
+                let empty_rect = Rect::from_min_size(
+                    Pos2::new(text_left, center_rect.center().y - 9.0),
+                    egui::vec2(text_w, 18.0),
+                );
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(empty_rect), |ui| {
+                    ui.label(
+                        RichText::new("FlacBox — Select a track")
+                            .size(13.0)
+                            .color(theme::INK_DIM),
+                    );
+                });
+            }
+
+            // 3. Right Utility Icons (Favorite, More, Lyrics, Up Next, Volume)
+            let ry = right_rect.center().y;
+            let mut rx = right_rect.min.x + 12.0;
+            let r_step = 30.0_f32;
+
+            if pill_favorite_btn(ui, Pos2::new(rx, ry), favorited) {
+                favorited = !favorited;
+                ctx.data_mut(|d| d.insert_temp(fav_id, favorited));
+            }
+            rx += r_step;
+            if pill_more_btn(ui, Pos2::new(rx, ry)) {
+                action = Some(TransportAction::ToggleQueue);
+            }
+            rx += r_step;
+            if pill_lyrics_btn(ui, Pos2::new(rx, ry), lyrics_open) {
+                action = Some(TransportAction::ToggleLyrics);
+            }
+            rx += r_step;
+            if pill_queue_btn(ui, Pos2::new(rx, ry), queue_open) {
+                action = Some(TransportAction::ToggleQueue);
+            }
+            rx += r_step;
+            vol_anchor_center = Pos2::new(rx, ry);
+            if pill_volume_btn(ui, vol_anchor_center, vol_open) {
+                vol_open = !vol_open;
+                ctx.data_mut(|d| d.insert_temp(vol_pop_id, vol_open));
+            }
+            });
         });
-    });
+
+    // Floating glass volume popover above the volume icon
+    if vol_open {
+        let pop_w = 170.0_f32;
+        let pop_h = 36.0_f32;
+        let pop_rect = Rect::from_min_size(
+            Pos2::new(
+                (vol_anchor_center.x - pop_w * 0.5).min(content_rect.max.x - pop_w - 16.0),
+                actual_pill_rect.min.y - pop_h - 8.0,
+            ),
+            egui::vec2(pop_w, pop_h),
+        );
+        let mut close_pop = false;
+        egui::Area::new(egui::Id::new("floating_volume_popover"))
+            .order(Order::Foreground)
+            .fixed_pos(pop_rect.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(pop_rect.size());
+                ui.set_max_size(pop_rect.size());
+                ui.painter().rect_filled(
+                    pop_rect,
+                    CornerRadius::same(18),
+                    Color32::from_rgba_unmultiplied(36, 36, 40, 242),
+                );
+                ui.painter().rect_stroke(
+                    pop_rect,
+                    CornerRadius::same(18),
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(30)),
+                    egui::StrokeKind::Inside,
+                );
+                let inner = pop_rect.shrink2(egui::vec2(14.0, 8.0));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        paint_pop_speaker(ui.painter(), ui.cursor().min + egui::vec2(6.0, 10.0), false);
+                        ui.add_space(14.0);
+                        let slider_w = (inner.width() - 36.0).max(60.0);
+                        if snap.bit_perfect {
+                            ui.label(
+                                RichText::new("Bit-Perfect 100%")
+                                    .size(11.0)
+                                    .color(theme::ACCENT_BRIGHT),
+                            );
+                        } else if let Some(v) =
+                            pop_volume_slider(ui, slider_w, snap.volume)
+                        {
+                            action = Some(TransportAction::SetVolume(v));
+                        }
+                    });
+                });
+            });
+        if ctx.input(|i| i.pointer.any_click()) {
+            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
+                let btn_rect = Rect::from_center_size(vol_anchor_center, egui::vec2(32.0, 32.0));
+                if !pop_rect.contains(p) && !btn_rect.contains(p) {
+                    close_pop = true;
+                }
+            }
+        }
+        if close_pop {
+            ctx.data_mut(|d| d.insert_temp(vol_pop_id, false));
+        }
+    }
 
     action
 }
 
-fn icon_pill_btn(ui: &mut egui::Ui, label: &str, active: bool, tip: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), theme::GLASS);
-    }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
-        if active {
-            theme::ACCENT_BRIGHT
-        } else {
-            theme::INK_SOFT
-        },
+fn pill_bottom_seekbar(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    hit_rect: Rect,
+    value: f32,
+    enabled: bool,
+) -> Option<f32> {
+    let value = value.clamp(0.0, 1.0);
+    let sense = if enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui.interact(hit_rect, ui.id().with(id_salt), sense);
+    let hovered = enabled && (resp.hovered() || resp.dragged());
+    let anim_t = ui
+        .ctx()
+        .animate_bool_with_time(ui.id().with((id_salt, "h")), hovered, 0.14);
+    let bar_h = 2.5 + 2.0 * anim_t; // 2.5px -> 4.5px
+
+    let track_rect = Rect::from_center_size(
+        hit_rect.center(),
+        egui::vec2(hit_rect.width(), bar_h),
     );
-    resp.on_hover_text(tip).clicked()
+    let r = bar_h * 0.5;
+    ui.painter()
+        .rect_filled(track_rect, r, Color32::from_white_alpha(51)); // 0.20
+
+    if value > 0.002 {
+        let fw = (track_rect.width() * value).max(bar_h).min(track_rect.width());
+        let fill_rect = Rect::from_min_size(track_rect.min, egui::vec2(fw, bar_h));
+        ui.painter().rect_filled(fill_rect, r, Color32::WHITE);
+    }
+
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if enabled && (resp.clicked() || resp.dragged()) {
+        if let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
+            return Some(((x - track_rect.min.x) / track_rect.width().max(1.0)).clamp(0.0, 1.0));
+        }
+    }
+    None
 }
 
-fn play_btn(ui: &mut egui::Ui, playing: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
-    let fill = if resp.hovered() {
-        theme::INK_SOFT
+fn pop_volume_slider(ui: &mut egui::Ui, width: f32, value: f32) -> Option<f32> {
+    let value = value.clamp(0.0, 1.0);
+    let (hit_rect, resp) =
+        ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::click_and_drag());
+    let track_rect = Rect::from_center_size(hit_rect.center(), egui::vec2(width, 5.0));
+    ui.painter()
+        .rect_filled(track_rect, 2.5, Color32::from_white_alpha(56));
+    if value > 0.002 {
+        let fw = (width * value).max(5.0).min(width);
+        ui.painter().rect_filled(
+            Rect::from_min_size(track_rect.min, egui::vec2(fw, 5.0)),
+            2.5,
+            Color32::WHITE,
+        );
+    }
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() || resp.dragged() {
+        if let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
+            return Some(((x - track_rect.min.x) / track_rect.width().max(1.0)).clamp(0.0, 1.0));
+        }
+    }
+    None
+}
+
+fn paint_pop_speaker(painter: &egui::Painter, c: Pos2, _high: bool) {
+    let color = Color32::from_white_alpha(180);
+    let body = Rect::from_center_size(Pos2::new(c.x - 3.0, c.y), egui::vec2(2.6, 4.4));
+    painter.rect_filled(body, 0.6, color);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(c.x - 1.8, c.y - 2.2),
+            Pos2::new(c.x + 1.6, c.y - 4.6),
+            Pos2::new(c.x + 1.6, c.y + 4.6),
+            Pos2::new(c.x - 1.8, c.y + 2.2),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+fn paint_tiny_lossless_wave(painter: &egui::Painter, c: Pos2) {
+    let color = Color32::from_white_alpha(160);
+    for (idx, h) in [3.5_f32, 6.5, 9.0, 6.5, 3.5].iter().enumerate() {
+        let bx = c.x - 5.2 + idx as f32 * 2.5;
+        painter.rect_filled(
+            Rect::from_center_size(Pos2::new(bx, c.y), egui::vec2(1.3, *h)),
+            0.65,
+            color,
+        );
+    }
+}
+
+fn pill_play_pause_btn(ui: &mut egui::Ui, center: Pos2, playing: bool) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
+    let resp = ui.interact(rect, ui.id().with("pill_play_pause"), Sense::click());
+    let scale = if resp.is_pointer_button_down_on() {
+        0.90_f32
+    } else if resp.hovered() {
+        1.06_f32
     } else {
-        theme::INK
+        1.0_f32
     };
-    ui.painter().circle_filled(rect.center(), 15.0, fill);
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        if playing { "⏸" } else { "▶" },
-        egui::FontId::proportional(13.0),
-        theme::CANVAS,
-    );
+    let color = Color32::WHITE;
+    if playing {
+        let bw = 4.2 * scale;
+        let bh = 16.0 * scale;
+        let gap = 4.0 * scale;
+        ui.painter().rect_filled(
+            Rect::from_center_size(Pos2::new(center.x - (bw + gap) * 0.5, center.y), egui::vec2(bw, bh)),
+            1.4,
+            color,
+        );
+        ui.painter().rect_filled(
+            Rect::from_center_size(Pos2::new(center.x + (bw + gap) * 0.5, center.y), egui::vec2(bw, bh)),
+            1.4,
+            color,
+        );
+    } else {
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(center.x - 5.5 * scale, center.y - 8.5 * scale),
+                Pos2::new(center.x + 8.5 * scale, center.y),
+                Pos2::new(center.x - 5.5 * scale, center.y + 8.5 * scale),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     resp.clicked()
 }
 
-fn toggle_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
-    let w = if label.len() > 6 { 68.0 } else { 56.0 };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), Sense::click());
-    let fill = if active {
-        theme::ACCENT_BRIGHT.gamma_multiply(0.22)
-    } else if resp.hovered() {
-        theme::GLASS_STRONG
+fn pill_skip_btn(ui: &mut egui::Ui, center: Pos2, is_next: bool) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(26.0, 26.0));
+    let resp = ui.interact(rect, ui.id().with(("pill_skip", is_next)), Sense::click());
+    let scale = if resp.is_pointer_button_down_on() {
+        0.92_f32
     } else {
-        theme::GLASS_SOFT
+        1.0_f32
     };
+    let color = if resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(217)
+    };
+    let dir = if is_next { 1.0_f32 } else { -1.0_f32 };
+    let round_stroke = Stroke::new(1.5 * scale, color);
+    let tri1 = vec![
+        Pos2::new(center.x - 8.5 * dir * scale, center.y - 5.8 * scale),
+        Pos2::new(center.x - 0.5 * dir * scale, center.y),
+        Pos2::new(center.x - 8.5 * dir * scale, center.y + 5.8 * scale),
+    ];
+    let tri2 = vec![
+        Pos2::new(center.x - 0.8 * dir * scale, center.y - 5.8 * scale),
+        Pos2::new(center.x + 7.2 * dir * scale, center.y),
+        Pos2::new(center.x - 0.8 * dir * scale, center.y + 5.8 * scale),
+    ];
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(14), fill);
+        .add(egui::Shape::convex_polygon(tri1, color, round_stroke));
+    ui.painter()
+        .add(egui::Shape::convex_polygon(tri2, color, round_stroke));
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn pill_shuffle_btn(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(24.0, 24.0));
+    let resp = ui.interact(rect, ui.id().with("pill_shuffle"), Sense::click());
+    if active {
+        ui.painter().rect_filled(
+            Rect::from_center_size(center, egui::vec2(22.0, 22.0)),
+            6.0,
+            Color32::from_white_alpha(40),
+        );
+    }
+    let color = if active || resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(150)
+    };
+    let s = Stroke::new(1.5_f32, color);
+    ui.painter().line_segment(
+        [Pos2::new(center.x - 6.0, center.y + 3.8), Pos2::new(center.x + 6.0, center.y - 3.8)],
+        s,
+    );
+    ui.painter().line_segment(
+        [Pos2::new(center.x - 6.0, center.y - 3.8), Pos2::new(center.x + 6.0, center.y + 3.8)],
+        s,
+    );
+    for ay in [center.y - 3.8, center.y + 3.8] {
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(center.x + 4.2, ay - 2.2),
+                Pos2::new(center.x + 7.2, ay),
+                Pos2::new(center.x + 4.2, ay + 2.2),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn pill_repeat_btn(ui: &mut egui::Ui, center: Pos2, repeat: &str) -> bool {
+    let active = repeat != "off";
+    let rect = Rect::from_center_size(center, egui::vec2(24.0, 24.0));
+    let resp = ui.interact(rect, ui.id().with("pill_repeat"), Sense::click());
+    if active {
+        ui.painter().rect_filled(
+            Rect::from_center_size(center, egui::vec2(22.0, 22.0)),
+            6.0,
+            Color32::from_white_alpha(40),
+        );
+    }
+    let color = if active || resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(150)
+    };
+    let s = Stroke::new(1.5_f32, color);
+    let w = 6.0_f32;
+    let h = 3.8_f32;
+    ui.painter().line_segment(
+        [Pos2::new(center.x - w, center.y - h), Pos2::new(center.x + w - 1.0, center.y - h)],
+        s,
+    );
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(center.x + w - 3.0, center.y - h - 2.2),
+            Pos2::new(center.x + w + 0.5, center.y - h),
+            Pos2::new(center.x + w - 3.0, center.y - h + 2.2),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+    ui.painter().line_segment(
+        [Pos2::new(center.x + w, center.y + h), Pos2::new(center.x - w + 1.0, center.y + h)],
+        s,
+    );
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(center.x - w + 3.0, center.y + h - 2.2),
+            Pos2::new(center.x - w - 0.5, center.y + h),
+            Pos2::new(center.x - w + 3.0, center.y + h + 2.2),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+    if repeat == "one" {
+        ui.painter().text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            "1",
+            egui::FontId::proportional(8.0),
+            color,
+        );
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn pill_favorite_btn(ui: &mut egui::Ui, center: Pos2, favorited: bool) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
+    let resp = ui.interact(rect, ui.id().with("pill_fav"), Sense::click());
+    let color = if favorited {
+        Color32::from_rgb(0xFF, 0x37, 0x5F)
+    } else if resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(184) // 0.72
+    };
+    if favorited {
+        ui.painter().circle_filled(Pos2::new(center.x - 2.4, center.y - 1.4), 2.8, color);
+        ui.painter().circle_filled(Pos2::new(center.x + 2.4, center.y - 1.4), 2.8, color);
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(center.x - 5.0, center.y - 0.6),
+                Pos2::new(center.x + 5.0, center.y - 0.6),
+                Pos2::new(center.x, center.y + 5.2),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+    } else {
+        ui.painter().add(egui::Shape::line(
+            vec![
+                Pos2::new(center.x, center.y - 1.6),
+                Pos2::new(center.x - 2.2, center.y - 4.0),
+                Pos2::new(center.x - 5.0, center.y - 2.0),
+                Pos2::new(center.x - 4.6, center.y + 0.8),
+                Pos2::new(center.x, center.y + 5.0),
+                Pos2::new(center.x + 4.6, center.y + 0.8),
+                Pos2::new(center.x + 5.0, center.y - 2.0),
+                Pos2::new(center.x + 2.2, center.y - 4.0),
+                Pos2::new(center.x, center.y - 1.6),
+            ],
+            Stroke::new(1.5_f32, color),
+        ));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn pill_more_btn(ui: &mut egui::Ui, center: Pos2) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
+    let resp = ui.interact(rect, ui.id().with("pill_more"), Sense::click());
+    let color = if resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(184)
+    };
+    for dx in [-4.5_f32, 0.0, 4.5] {
+        ui.painter().circle_filled(Pos2::new(center.x + dx, center.y), 1.4, color);
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn pill_lyrics_btn(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
+    let resp = ui.interact(rect, ui.id().with("pill_lyrics"), Sense::click());
+    if active {
+        ui.painter().rect_filled(
+            Rect::from_center_size(center, egui::vec2(24.0, 24.0)),
+            6.0,
+            Color32::from_white_alpha(44),
+        );
+    }
+    let color = if active || resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(184)
+    };
+    let bubble = Rect::from_center_size(Pos2::new(center.x, center.y - 1.0), egui::vec2(14.0, 11.0));
     ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(14),
-        Stroke::new(
-            1.0_f32,
-            if active {
-                theme::ACCENT_BRIGHT.gamma_multiply(0.5)
-            } else {
-                theme::LINE
-            },
-        ),
+        bubble,
+        CornerRadius::same(3),
+        Stroke::new(1.5_f32, color),
         egui::StrokeKind::Middle,
     );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(theme::TEXT_META),
-        if active {
-            theme::ACCENT_BRIGHT
-        } else {
-            theme::INK_SOFT
-        },
-    );
+    // Tiny quote lines inside bubble
+    for (dy, w) in [(-2.0_f32, 7.0_f32), (1.0, 5.0)] {
+        ui.painter().line_segment(
+            [
+                Pos2::new(bubble.left() + 3.2, bubble.center().y + dy),
+                Pos2::new(bubble.left() + 3.2 + w, bubble.center().y + dy),
+            ],
+            Stroke::new(1.3_f32, color),
+        );
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn pill_queue_btn(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
+    let resp = ui.interact(rect, ui.id().with("pill_queue"), Sense::click());
+    if active {
+        ui.painter().rect_filled(
+            Rect::from_center_size(center, egui::vec2(24.0, 24.0)),
+            6.0,
+            Color32::from_white_alpha(44),
+        );
+    }
+    let color = if active || resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(184)
+    };
+    let s = Stroke::new(1.6_f32, color);
+    for dy in [-4.0_f32, 0.0, 4.0] {
+        ui.painter().line_segment(
+            [Pos2::new(center.x - 6.5, center.y + dy), Pos2::new(center.x + 6.5, center.y + dy)],
+            s,
+        );
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn pill_volume_btn(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
+    let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
+    let resp = ui.interact(rect, ui.id().with("pill_volume"), Sense::click());
+    if active {
+        ui.painter().rect_filled(
+            Rect::from_center_size(center, egui::vec2(24.0, 24.0)),
+            6.0,
+            Color32::from_white_alpha(44),
+        );
+    }
+    let color = if active || resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(184)
+    };
+    let body = Rect::from_center_size(Pos2::new(center.x - 4.0, center.y), egui::vec2(3.0, 5.0));
+    ui.painter().rect_filled(body, 0.7, color);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(center.x - 2.8, center.y - 2.5),
+            Pos2::new(center.x + 1.2, center.y - 5.2),
+            Pos2::new(center.x + 1.2, center.y + 5.2),
+            Pos2::new(center.x - 2.8, center.y + 2.5),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+    let draw_arc = |dx: f32, half_h: f32| {
+        ui.painter().add(egui::Shape::line(
+            vec![
+                Pos2::new(center.x + dx - 0.6, center.y - half_h),
+                Pos2::new(center.x + dx + 0.7, center.y - half_h * 0.45),
+                Pos2::new(center.x + dx + 0.7, center.y + half_h * 0.45),
+                Pos2::new(center.x + dx - 0.6, center.y + half_h),
+            ],
+            Stroke::new(1.3_f32, color),
+        ));
+    };
+    draw_arc(3.4, 2.8);
+    draw_arc(5.6, 5.0);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     resp.clicked()
 }

@@ -132,7 +132,12 @@ impl AudioEngine {
                 device_name: None,
                 replay_gain: None,
                 use_album_gain: false,
-                bit_perfect: false,
+                bit_perfect: true,
+                #[cfg(target_os = "linux")]
+                output_mode: OutputMode::AlsaDirect,
+                #[cfg(windows)]
+                output_mode: OutputMode::WasapiExclusive,
+                #[cfg(not(any(target_os = "linux", windows)))]
                 output_mode: OutputMode::Shared,
             })),
         }

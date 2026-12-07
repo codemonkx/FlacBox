@@ -117,6 +117,7 @@ pub fn render_album_detail(
                             action = Some(ViewAction::PlayTrack(track.path.clone()));
                         }
                     }
+                    ui.add_space(76.0);
                 });
         });
 

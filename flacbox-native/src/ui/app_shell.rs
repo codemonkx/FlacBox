@@ -19,14 +19,12 @@ use super::{
     album_art::CoverTextureCache,
     lyrics_view::{render_lyrics_overlay, LyricsAction, LyricsViewState},
     sidebar::{render_sidebar, NavView, SidebarAction},
-    theme,
     transport_bar::{render_transport_bar, TransportAction},
     up_next::{render_up_next_popover, UpNextAction},
     views::{
         album_detail::render_album_detail,
         albums_grid::{render_albums_view, render_recently_added},
         lists::{render_artists_view, render_search_results, render_songs_view},
-        now_playing::render_now_playing_view,
         settings::render_settings_view,
         welcome::render_welcome,
         ViewAction,
@@ -135,7 +133,12 @@ impl FlacBoxApp {
             shuffle: false,
             repeat: "off".to_string(),
             autoplay: true,
-            bit_perfect: false,
+            bit_perfect: true,
+            #[cfg(target_os = "linux")]
+            output_mode: OutputMode::AlsaDirect,
+            #[cfg(windows)]
+            output_mode: OutputMode::WasapiExclusive,
+            #[cfg(not(any(target_os = "linux", windows)))]
             output_mode: OutputMode::Shared,
             use_album_gain: false,
             importing: false,
@@ -480,51 +483,42 @@ impl eframe::App for FlacBoxApp {
         let mut transport_action = None;
         let mut view_action = None;
 
-        // 1. Full-width 56px TopTransportBar
-        egui::TopBottomPanel::top("top_transport_bar")
-            .exact_height(56.0)
-            .frame(
-                Frame::new()
-                    .fill(theme::BAR)
-                    .stroke(Stroke::new(1.0_f32, theme::LINE))
-                    .inner_margin(Margin::same(0)),
-            )
-            .show(ctx, |ui| {
-                let current = self
-                    .current_path
-                    .as_deref()
-                    .and_then(|p| self.tracks.iter().find(|t| t.path == p));
-                transport_action = render_transport_bar(
-                    ui,
-                    ctx,
-                    current,
-                    &snap,
-                    self.shuffle,
-                    &self.repeat,
-                    self.lyrics_open,
-                    self.up_next_open,
-                    &mut self.covers,
-                );
-            });
-
-        // 2. Fixed 220px Left SidePanel
+        // 1. Fixed 220px Left SidePanel (full height, #16161A, seamless top edge)
         egui::SidePanel::left("left_sidebar")
             .exact_width(220.0)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .fill(theme::SIDEBAR)
-                    .stroke(Stroke::new(1.0_f32, theme::LINE))
+                    .fill(egui::Color32::from_rgb(0x16, 0x16, 0x1A))
+                    .stroke(Stroke::NONE)
                     .inner_margin(Margin::symmetric(14, 14)),
             )
             .show(ctx, |ui| {
                 sidebar_action =
-                    render_sidebar(ui, self.active_view, &mut self.search, self.importing);
+                    render_sidebar(ui, self.active_view, &mut self.search);
+                let sr = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        egui::Pos2::new(sr.max.x + 14.0, 0.0),
+                        egui::Pos2::new(sr.max.x + 14.0, ctx.screen_rect().max.y),
+                    ],
+                    Stroke::new(1.0_f32, egui::Color32::from_white_alpha(15)),
+                );
             });
 
-        // 3. CentralPanel consuming the remaining width (screen_width - 220px)
+        // 2. CentralPanel consuming the remaining width (screen_width - 220px, 100% full height)
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(theme::CANVAS).inner_margin(Margin::same(0)))
+            .frame(
+                Frame::new()
+                    .fill(egui::Color32::from_rgb(0x1C, 0x1C, 0x20))
+                    .inner_margin(Margin {
+                        left: 0,
+                        right: 0,
+                        top: 36,
+                        bottom: 0,
+                    }),
+            )
             .show(ctx, |ui| {
                 if self.tracks.is_empty() && self.active_view != NavView::Settings {
                     view_action = render_welcome(ui);
@@ -589,11 +583,6 @@ impl eframe::App for FlacBoxApp {
                             cur_path,
                             &mut self.covers,
                         ),
-                        NavView::NowPlaying => {
-                            let current = cur_path
-                                .and_then(|p| self.tracks.iter().find(|t| t.path == p));
-                            render_now_playing_view(ui, ctx, current, &snap, &mut self.covers)
-                        }
                         NavView::Settings => render_settings_view(
                             ui,
                             &snap,
@@ -609,6 +598,65 @@ impl eframe::App for FlacBoxApp {
                     };
                 }
             });
+
+        // 3. Top 36px Window-Chrome Drag & Double-Click + Bottom-Center Floating Pill
+        if !self.lyrics_open {
+            let screen = ctx.screen_rect();
+            let content_rect = egui::Rect::from_min_max(
+                egui::Pos2::new(screen.min.x + 220.0, screen.min.y),
+                screen.max,
+            );
+
+            let mut top_button_rects: Vec<egui::Rect> = Vec::new();
+            let wc_area = egui::Area::new(egui::Id::new("top_right_window_controls"))
+                .order(egui::Order::Middle)
+                .fixed_pos(egui::Pos2::new(screen.max.x - 82.0, screen.min.y + 8.0))
+                .show(ctx, |ui| {
+                    super::window_controls::render_window_controls(ui, ctx);
+                });
+            top_button_rects.push(wc_area.response.rect.expand(4.0));
+
+            // Strictly restrict ViewportCommand::StartDrag to empty space in the top 36px header bar
+            let top_strip = egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), 36.0));
+            let (should_drag, should_toggle_max) = ctx.input(|i| {
+                let pos = i.pointer.interact_pos();
+                let in_empty_top = pos.is_some_and(|p| {
+                    top_strip.contains(p) && !top_button_rects.iter().any(|r| r.contains(p))
+                });
+                let origin_in_empty_top = i.pointer.press_origin().is_some_and(|orig| {
+                    top_strip.contains(orig) && !top_button_rects.iter().any(|r| r.contains(orig))
+                });
+                let drag = in_empty_top
+                    && origin_in_empty_top
+                    && i.pointer.primary_down()
+                    && i.pointer.delta().length_sq() > 0.5;
+                let dbl = in_empty_top
+                    && i.pointer.button_double_clicked(egui::PointerButton::Primary);
+                (drag, dbl)
+            });
+            if should_toggle_max {
+                let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+            } else if should_drag {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+
+            let current = self
+                .current_path
+                .as_deref()
+                .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+            transport_action = render_transport_bar(
+                ctx,
+                content_rect,
+                current,
+                &snap,
+                self.shuffle,
+                &self.repeat,
+                self.lyrics_open,
+                self.up_next_open,
+                &mut self.covers,
+            );
+        }
 
         // 4. Full-Screen LyricsView Overlay (Order::Foreground)
         let up_next_track = self
@@ -656,8 +704,6 @@ impl eframe::App for FlacBoxApp {
                     }
                     self.active_view = v;
                 }
-                SidebarAction::ImportFiles => self.trigger_import(ctx, false),
-                SidebarAction::ImportFolder => self.trigger_import(ctx, true),
             }
         }
 
@@ -746,11 +792,20 @@ impl eframe::App for FlacBoxApp {
         if let Some(act) = view_action {
             match act {
                 ViewAction::PlayTrack(path) => self.play_path(&path, true),
+                ViewAction::PlayAll { shuffle } => {
+                    let all_paths: Vec<String> =
+                        self.tracks.iter().map(|t| t.path.clone()).collect();
+                    if let Some(first) = all_paths.first().cloned() {
+                        self.shuffle = shuffle;
+                        self.queue = all_paths.into_iter().skip(1).collect();
+                        self.play_path(&first, true);
+                    }
+                }
                 ViewAction::PlayAlbum { album, shuffle } => {
                     let album_tracks: Vec<String> = self
                         .tracks
                         .iter()
-                        .filter(|t| t.album == album)
+                        .filter(|t| t.album.trim().eq_ignore_ascii_case(album.trim()))
                         .map(|t| t.path.clone())
                         .collect();
                     if let Some(first) = album_tracks.first().cloned() {

@@ -1,7 +1,6 @@
 pub mod album_detail;
 pub mod albums_grid;
 pub mod lists;
-pub mod now_playing;
 pub mod settings;
 pub mod welcome;
 
@@ -16,6 +15,7 @@ use crate::ui::theme;
 
 pub enum ViewAction {
     PlayTrack(String),
+    PlayAll { shuffle: bool },
     PlayAlbum { album: String, shuffle: bool },
     OpenAlbum(String),
     BackToAlbums,

@@ -115,6 +115,38 @@ fn try_load_font(paths: &[&str]) -> Option<Vec<u8>> {
     None
 }
 
+fn try_load_system_sf_font(filenames: &[&str]) -> Option<Vec<u8>> {
+    let mut dirs: Vec<std::path::PathBuf> = vec![
+        std::path::PathBuf::from("/usr/share/fonts"),
+        std::path::PathBuf::from("/usr/local/share/fonts"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join(".local/share/fonts"));
+    }
+    for dir in dirs {
+        if !dir.exists() {
+            continue;
+        }
+        for name in filenames {
+            let direct = dir.join(name);
+            if direct.exists() {
+                if let Ok(bytes) = std::fs::read(&direct) {
+                    return Some(bytes);
+                }
+            }
+            for sub in ["OTF", "TTF", "sf-pro", "SF-Pro", "apple", "SanFrancisco"] {
+                let candidate = dir.join(sub).join(name);
+                if candidate.exists() {
+                    if let Ok(bytes) = std::fs::read(&candidate) {
+                        return Some(bytes);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
@@ -131,6 +163,42 @@ fn configure_fonts(ctx: &egui::Context) {
         fonts
             .font_data
             .insert((*name).to_owned(), Arc::new(FontData::from_static(bytes)));
+    }
+
+    // Prefer locally installed system SF Pro Display fonts when present
+    let sf_system_candidates: &[(&str, &[&str])] = &[
+        (
+            "sfpro-regular",
+            &[
+                "SF-Pro-Display-Regular.otf",
+                "SF-Pro-Display-Regular.ttf",
+                "SFProDisplay-Regular.otf",
+                "SF-Pro.ttf",
+            ],
+        ),
+        (
+            "sfpro-semibold",
+            &[
+                "SF-Pro-Display-Semibold.otf",
+                "SF-Pro-Display-Semibold.ttf",
+                "SFProDisplay-SemiBold.otf",
+            ],
+        ),
+        (
+            "sfpro-bold",
+            &[
+                "SF-Pro-Display-Bold.otf",
+                "SF-Pro-Display-Bold.ttf",
+                "SFProDisplay-Bold.otf",
+            ],
+        ),
+    ];
+    for (name, files) in sf_system_candidates {
+        if let Some(bytes) = try_load_system_sf_font(files) {
+            fonts
+                .font_data
+                .insert((*name).to_owned(), Arc::new(FontData::from_owned(bytes)));
+        }
     }
 
     // Unicode fallback fonts (Tamil, CJK, Emoji)

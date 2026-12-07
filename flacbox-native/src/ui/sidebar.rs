@@ -8,22 +8,18 @@ pub enum NavView {
     Albums,
     Artists,
     Songs,
-    NowPlaying,
     Settings,
     SearchResults,
 }
 
 pub enum SidebarAction {
     Navigate(NavView),
-    ImportFiles,
-    ImportFolder,
 }
 
 pub fn render_sidebar(
     ui: &mut egui::Ui,
     active_view: NavView,
     search: &mut String,
-    importing: bool,
 ) -> Option<SidebarAction> {
     let mut action = None;
 
@@ -49,15 +45,61 @@ pub fn render_sidebar(
     });
 
     ui.add_space(12.0);
-    let search_resp = ui.add(
-        egui::TextEdit::singleline(search)
-            .hint_text("Search local library")
-            .desired_width(f32::INFINITY)
-            .margin(Margin::symmetric(10, 7)),
-    );
-    if search_resp.changed() && !search.trim().is_empty() {
-        action = Some(SidebarAction::Navigate(NavView::SearchResults));
-    }
+    egui::Frame::new()
+        .fill(egui::Color32::from_white_alpha(15))
+        .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(18)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(9, 6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // Crisp vector magnifying glass icon
+                let (mag_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                let mc = mag_rect.center() - egui::vec2(1.0, 1.0);
+                let icon_col = egui::Color32::from_white_alpha(135);
+                ui.painter().circle_stroke(mc, 4.2, Stroke::new(1.4_f32, icon_col));
+                ui.painter().line_segment(
+                    [mc + egui::vec2(3.0, 3.0), mc + egui::vec2(6.2, 6.2)],
+                    Stroke::new(1.5_f32, icon_col),
+                );
+
+                let text_w = (ui.available_width() - if search.is_empty() { 0.0 } else { 18.0 }).max(40.0);
+                let search_resp = ui.add_sized(
+                    egui::vec2(text_w, 16.0),
+                    egui::TextEdit::singleline(search)
+                        .frame(false)
+                        .hint_text("Search"),
+                );
+                if search_resp.changed() && !search.trim().is_empty() {
+                    action = Some(SidebarAction::Navigate(NavView::SearchResults));
+                }
+
+                if !search.is_empty() {
+                    let (clr_rect, clr_resp) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::click());
+                    let cc = clr_rect.center();
+                    ui.painter().circle_filled(
+                        cc,
+                        7.0,
+                        egui::Color32::from_white_alpha(if clr_resp.hovered() { 48 } else { 26 }),
+                    );
+                    let xs = Stroke::new(1.3_f32, egui::Color32::from_white_alpha(200));
+                    ui.painter().line_segment(
+                        [cc + egui::vec2(-2.6, -2.6), cc + egui::vec2(2.6, 2.6)],
+                        xs,
+                    );
+                    ui.painter().line_segment(
+                        [cc + egui::vec2(-2.6, 2.6), cc + egui::vec2(2.6, -2.6)],
+                        xs,
+                    );
+                    if clr_resp.clicked() {
+                        search.clear();
+                        action = Some(SidebarAction::Navigate(NavView::Recent));
+                    }
+                }
+            });
+        });
 
     ui.add_space(16.0);
     section_label(ui, "LIBRARY");
@@ -72,29 +114,11 @@ pub fn render_sidebar(
         }
     }
 
-    ui.add_space(14.0);
-    section_label(ui, "PLAYER");
-    for (label, view) in [
-        ("Now Playing", NavView::NowPlaying),
-        ("Settings", NavView::Settings),
-    ] {
-        if nav_item(ui, label, active_view == view) {
-            action = Some(SidebarAction::Navigate(view));
-        }
-    }
-
-    // Bottom-pinned Import Files & Import Folder
+    // Bottom-pinned Settings with subtle gear icon and 16px bottom margin
     ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        if import_button(ui, "Import Folder", !importing) {
-            action = Some(SidebarAction::ImportFolder);
-        }
-        if import_button(
-            ui,
-            if importing { "Scanning…" } else { "Import Files" },
-            !importing,
-        ) {
-            action = Some(SidebarAction::ImportFiles);
+        ui.add_space(16.0);
+        if settings_nav_item(ui, active_view == NavView::Settings) {
+            action = Some(SidebarAction::Navigate(NavView::Settings));
         }
     });
 
@@ -143,33 +167,48 @@ fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
     resp.clicked()
 }
 
-fn import_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
+fn settings_nav_item(ui: &mut egui::Ui, selected: bool) -> bool {
     let w = ui.available_width();
-    let sense = if enabled {
-        Sense::click()
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
+    let fill = if selected {
+        theme::ACCENT_BRIGHT.gamma_multiply(0.18)
+    } else if resp.hovered() {
+        theme::GLASS
     } else {
-        Sense::hover()
+        egui::Color32::TRANSPARENT
     };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), sense);
-    let fill = if resp.hovered() && enabled {
-        theme::GLASS_STRONG
+    if fill != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), fill);
+    }
+    if selected {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(1.0_f32, theme::ACCENT_BRIGHT.gamma_multiply(0.35)),
+            egui::StrokeKind::Middle,
+        );
+    }
+    let icon_col = if selected {
+        theme::INK
     } else {
-        theme::GLASS_SOFT
+        theme::INK_DIM
     };
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(8), fill);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, theme::LINE),
-        egui::StrokeKind::Middle,
-    );
+    let gc = egui::Pos2::new(rect.min.x + 19.0, rect.center().y);
+    let gear_stroke = Stroke::new(1.35_f32, icon_col);
+    ui.painter().circle_stroke(gc, 2.8, gear_stroke);
+    for i in 0..8 {
+        let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let dir = egui::vec2(angle.cos(), angle.sin());
+        ui.painter()
+            .line_segment([gc + dir * 4.0, gc + dir * 5.8], Stroke::new(1.5_f32, icon_col));
+    }
     ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(theme::TEXT_BODY),
-        if enabled { theme::INK_SOFT } else { theme::INK_FAINT },
+        egui::Pos2::new(rect.min.x + 32.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Settings",
+        egui::FontId::proportional(theme::TEXT_NAV),
+        icon_col,
     );
-    enabled && resp.clicked()
+    resp.clicked()
 }

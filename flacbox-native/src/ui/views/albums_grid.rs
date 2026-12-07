@@ -24,19 +24,35 @@ pub fn render_recently_added(
             Frame::new()
                 .inner_margin(Margin::symmetric(28, 24))
                 .show(ui, |ui| {
-                    ui.label(
-                        RichText::new("Recently Added")
-                            .size(theme::TEXT_PAGE)
-                            .strong()
-                            .color(theme::INK),
-                    );
-                    ui.add_space(14.0);
-
-                    // Stats row
                     ui.horizontal(|ui| {
-                        stat_card(ui, "LOCAL TRACKS", &format!("{} files", tracks.len()));
-                        ui.add_space(12.0);
-                        stat_card(ui, "LOCAL ALBUMS", &format!("{} albums", albums.len()));
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Recently Added")
+                                    .size(theme::TEXT_PAGE)
+                                    .strong()
+                                    .color(theme::INK),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} Albums · {} Tracks · Bit-Perfect Lossless",
+                                    albums.len(),
+                                    tracks.len()
+                                ))
+                                .size(13.5)
+                                .color(theme::INK_DIM),
+                            );
+                        });
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            if header_pill_btn(ui, "⇄  Shuffle", false) {
+                                action = Some(ViewAction::PlayAll { shuffle: true });
+                            }
+                            if header_pill_btn(ui, "▶  Play All", true) {
+                                action = Some(ViewAction::PlayAll { shuffle: false });
+                            }
+                        });
                     });
 
                     ui.add_space(22.0);
@@ -68,6 +84,7 @@ pub fn render_recently_added(
                             action = Some(ViewAction::PlayTrack(track.path.clone()));
                         }
                     }
+                    ui.add_space(76.0);
                 });
         });
 
@@ -83,7 +100,12 @@ pub fn render_albums_view(
     let mut action = None;
 
     Frame::new()
-        .inner_margin(Margin::symmetric(28, 24))
+        .inner_margin(Margin {
+            left: 28,
+            right: 28,
+            top: 24,
+            bottom: 0,
+        })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -110,8 +132,12 @@ pub fn render_albums_view(
 
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show_rows(ui, row_h, num_rows, |ui, row_range| {
+                .show_rows(ui, row_h, num_rows + 1, |ui, row_range| {
                     for row_idx in row_range {
+                        if row_idx >= num_rows {
+                            ui.add_space(76.0);
+                            continue;
+                        }
                         let start = row_idx * cols;
                         let end = (start + cols).min(albums.len());
                         ui.horizontal(|ui| {
@@ -163,9 +189,21 @@ fn render_album_card(
     card_w: f32,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
-    let total_h = card_w + 40.0;
+    let total_h = card_w + 42.0;
     let (card_rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, total_h), Sense::click());
     let art_rect = Rect::from_min_size(card_rect.min, egui::vec2(card_w, card_w));
+    let hovered = resp.hovered();
+
+    // Soft ambient shadow on hover
+    if hovered {
+        for (expand, y_off, alpha) in [(6.0_f32, 6.0_f32, 0.24_f32), (2.0_f32, 3.0_f32, 0.20_f32)] {
+            ui.painter().rect_filled(
+                art_rect.expand(expand).translate(egui::vec2(0.0, y_off)),
+                theme::RADIUS_CARD + 3.0,
+                egui::Color32::from_black_alpha((alpha * 255.0).round() as u8),
+            );
+        }
+    }
 
     if let Some(cf) = album.cover_file.as_deref() {
         if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
@@ -193,44 +231,81 @@ fn render_album_card(
         );
     }
 
-    // Hover play button overlay
+    // Subtle HI-RES badge in top-right corner for high-res albums
+    if album.is_hires {
+        let badge_rect = Rect::from_min_size(
+            Pos2::new(art_rect.max.x - 52.0, art_rect.min.y + 8.0),
+            egui::vec2(44.0, 16.0),
+        );
+        ui.painter().rect_filled(
+            badge_rect,
+            4.0,
+            egui::Color32::from_rgba_unmultiplied(18, 18, 22, 196),
+        );
+        ui.painter().rect_stroke(
+            badge_rect,
+            4.0,
+            Stroke::new(0.8_f32, egui::Color32::from_white_alpha(40)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            badge_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "HI-RES",
+            egui::FontId::proportional(8.5),
+            egui::Color32::from_white_alpha(230),
+        );
+    }
+
+    // Hover bottom-left frosted circular Play overlay (36x36px)
     let mut play_clicked = false;
-    if resp.hovered() {
+    if hovered {
         ui.painter().rect_filled(
             art_rect,
             theme::RADIUS_CARD,
-            egui::Color32::from_black_alpha(65),
+            egui::Color32::from_black_alpha(48),
         );
-        let play_center = Pos2::new(art_rect.max.x - 20.0, art_rect.max.y - 20.0);
-        ui.painter()
-            .circle_filled(play_center, 14.0, theme::ACCENT_BRIGHT);
-        ui.painter().text(
+        let play_center = Pos2::new(art_rect.min.x + 26.0, art_rect.max.y - 26.0);
+        ui.painter().circle_filled(
             play_center,
-            egui::Align2::CENTER_CENTER,
-            "▶",
-            egui::FontId::proportional(11.0),
-            theme::INK,
+            18.0,
+            egui::Color32::from_rgba_unmultiplied(30, 30, 36, 210),
         );
+        ui.painter().circle_stroke(
+            play_center,
+            18.0,
+            Stroke::new(1.0_f32, egui::Color32::from_white_alpha(48)),
+        );
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(play_center.x - 4.0, play_center.y - 6.5),
+                Pos2::new(play_center.x + 7.0, play_center.y),
+                Pos2::new(play_center.x - 4.0, play_center.y + 6.5),
+            ],
+            egui::Color32::WHITE,
+            Stroke::NONE,
+        ));
         if let Some(pos) = resp.interact_pointer_pos() {
-            if resp.clicked() && pos.distance(play_center) <= 16.0 {
+            if resp.clicked() && pos.distance(play_center) <= 20.0 {
                 play_clicked = true;
             }
         }
     }
 
+    let display_title = clean_album_display_title(&album.title);
     let max_chars = (card_w / 6.8) as usize;
     ui.painter().text(
         Pos2::new(card_rect.min.x, art_rect.max.y + 8.0),
         egui::Align2::LEFT_TOP,
-        truncate_chars(&album.title, max_chars),
+        truncate_chars(&display_title, max_chars),
         egui::FontId::proportional(theme::TEXT_META),
         theme::INK,
     );
     ui.painter().text(
-        Pos2::new(card_rect.min.x, art_rect.max.y + 24.0),
+        Pos2::new(card_rect.min.x, art_rect.max.y + 25.0),
         egui::Align2::LEFT_TOP,
-        truncate_chars(&format!("{} • {}", album.artist, album.codec), max_chars + 2),
-        egui::FontId::proportional(11.0),
+        truncate_chars(&album.artist, max_chars + 2),
+        egui::FontId::proportional(11.5),
         theme::INK_FAINT,
     );
 
@@ -246,27 +321,59 @@ fn render_album_card(
     }
 }
 
-fn stat_card(ui: &mut egui::Ui, label: &str, value: &str) {
-    Frame::new()
-        .fill(theme::GLASS_SOFT)
-        .stroke(Stroke::new(1.0_f32, theme::LINE))
-        .corner_radius(theme::card_rounding())
-        .inner_margin(Margin::symmetric(16, 12))
-        .show(ui, |ui| {
-            ui.set_min_width(220.0);
-            ui.label(
-                RichText::new(label)
-                    .size(theme::TEXT_MICRO)
-                    .strong()
-                    .color(theme::INK_FAINT),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(value)
-                    .size(theme::TEXT_SECTION)
-                    .strong()
-                    .color(theme::INK),
-            );
-        });
+fn clean_album_display_title(raw: &str) -> String {
+    let mut out = raw.trim().to_string();
+    for suffix in [
+        "(Original Motion Picture Soundtrack)",
+        "[Original Motion Picture Soundtrack]",
+        "(Original Background Score)",
+        "[Original Background Score]",
+        "(Original Soundtrack)",
+        "- Original Motion Picture Soundtrack",
+    ] {
+        if let Some(idx) = out.to_lowercase().find(&suffix.to_lowercase()) {
+            let mut trimmed = out[..idx].to_string();
+            trimmed.push_str(&out[idx + suffix.len()..]);
+            out = trimmed.trim().to_string();
+        }
+    }
+    out
+}
+
+fn header_pill_btn(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
+    let w = if primary { 104.0 } else { 98.0 };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
+    let fill = if primary {
+        if resp.hovered() {
+            egui::Color32::from_rgb(0xFF, 0x3B, 0x56)
+        } else {
+            egui::Color32::from_rgb(0xFA, 0x2D, 0x48)
+        }
+    } else if resp.hovered() {
+        egui::Color32::from_white_alpha(34)
+    } else {
+        egui::Color32::from_white_alpha(20)
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(16), fill);
+    if !primary {
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(16),
+            Stroke::new(1.0_f32, egui::Color32::from_white_alpha(24)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(12.5),
+        egui::Color32::WHITE,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
 }
 

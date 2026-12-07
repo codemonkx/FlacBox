@@ -93,6 +93,7 @@ struct DecodedImage {
 pub struct CoverTextureCache {
     max_entries: usize,
     textures: HashMap<CacheKey, TextureHandle>,
+    palettes: HashMap<String, (Color32, Color32)>,
     lru: VecDeque<CacheKey>,
     in_flight: HashSet<CacheKey>,
     failed: HashSet<CacheKey>,
@@ -123,6 +124,7 @@ impl CoverTextureCache {
         Self {
             max_entries: max_entries.max(32),
             textures: HashMap::new(),
+            palettes: HashMap::new(),
             lru: VecDeque::new(),
             in_flight: HashSet::new(),
             failed: HashSet::new(),
@@ -136,6 +138,9 @@ impl CoverTextureCache {
         while let Ok(done) = self.result_rx.try_recv() {
             self.in_flight.remove(&done.key);
             if let Some(color_image) = done.image {
+                self.palettes
+                    .entry(done.key.path.clone())
+                    .or_insert_with(|| extract_dominant_palette(&color_image));
                 let name = format!("cover:{}:{:?}", done.key.path, done.key.size);
                 let handle = ctx.load_texture(name, color_image, TextureOptions::LINEAR);
                 self.insert_lru(done.key, handle);
@@ -143,6 +148,10 @@ impl CoverTextureCache {
                 self.failed.insert(done.key);
             }
         }
+    }
+
+    pub fn palette_for(&self, path: &str) -> Option<(Color32, Color32)> {
+        self.palettes.get(path).copied()
     }
 
     pub fn get_or_request(
@@ -335,5 +344,113 @@ pub fn paint_art_variant(painter: &egui::Painter, rect: Rect, variant: ArtVarian
             painter.circle_filled(p(0.50, 0.50), w * 0.26, Color32::from_rgb(0x38, 0xBD, 0xF8));
         }
     }
+}
+
+/// Extract vibrant primary and secondary colors from decoded cover artwork pixels.
+pub fn extract_dominant_palette(img: &ColorImage) -> (Color32, Color32) {
+    #[derive(Clone, Copy, Default)]
+    struct Bucket {
+        weight: f32,
+        r: f32,
+        g: f32,
+        b: f32,
+    }
+
+    let mut hue_buckets = [Bucket::default(); 12];
+    let mut neutral = Bucket::default();
+
+    let step = (img.pixels.len() / 512).max(1);
+    for px in img.pixels.iter().step_by(step) {
+        if px.a() < 128 {
+            continue;
+        }
+        let r = px.r() as f32 / 255.0;
+        let g = px.g() as f32 / 255.0;
+        let b = px.b() as f32 / 255.0;
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let delta = max - min;
+        let sat = if max > 1e-4 { delta / max } else { 0.0 };
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+        // Skip near-black and near-white highlights so rich mid-tones dominate.
+        if !(0.05..=0.92).contains(&lum) {
+            continue;
+        }
+
+        let mid_lum_w = 1.0 - (lum - 0.48).abs() * 1.1;
+        let w = (sat * sat * 2.5 + 0.12) * mid_lum_w.max(0.15);
+
+        if sat < 0.14 || delta < 1e-4 {
+            neutral.weight += w * 0.45;
+            neutral.r += r * w * 0.45;
+            neutral.g += g * w * 0.45;
+            neutral.b += b * w * 0.45;
+        } else {
+            let mut hue = if (max - r).abs() < 1e-5 {
+                ((g - b) / delta).rem_euclid(6.0)
+            } else if (max - g).abs() < 1e-5 {
+                (b - r) / delta + 2.0
+            } else {
+                (r - g) / delta + 4.0
+            };
+            hue /= 6.0;
+            let idx = ((hue * 12.0).floor() as usize).min(11);
+            hue_buckets[idx].weight += w;
+            hue_buckets[idx].r += r * w;
+            hue_buckets[idx].g += g * w;
+            hue_buckets[idx].b += b * w;
+        }
+    }
+
+    let to_color = |b: Bucket, fallback: Color32| -> Color32 {
+        if b.weight <= 1e-4 {
+            return fallback;
+        }
+        let r = (b.r / b.weight).clamp(0.0, 1.0);
+        let g = (b.g / b.weight).clamp(0.0, 1.0);
+        let b_ch = (b.b / b.weight).clamp(0.0, 1.0);
+        Color32::from_rgb(
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b_ch * 255.0).round() as u8,
+        )
+    };
+
+    let (best_idx, best_bucket) = hue_buckets
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.weight.total_cmp(&b.weight))
+        .unwrap();
+
+    let primary = if best_bucket.weight > 1e-4 {
+        to_color(*best_bucket, Color32::from_rgb(0x8E, 0x3B, 0x46))
+    } else {
+        to_color(neutral, Color32::from_rgb(0x52, 0x38, 0x46))
+    };
+
+    let secondary_bucket = hue_buckets
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let d = (*i as isize - best_idx as isize).abs();
+            d.min(12 - d) >= 2
+        })
+        .max_by(|(_, a), (_, b)| a.weight.total_cmp(&b.weight))
+        .map(|(_, b)| *b)
+        .unwrap_or_default();
+
+    let secondary = if secondary_bucket.weight > best_bucket.weight * 0.15 {
+        to_color(secondary_bucket, primary)
+    } else {
+        // Warm/deep complementary shift when artwork is monochromatic.
+        Color32::from_rgb(
+            (primary.r() as f32 * 0.62).round() as u8,
+            (primary.g() as f32 * 0.56).round() as u8,
+            (primary.b() as f32 * 0.72 + 18.0).min(255.0).round() as u8,
+        )
+    };
+
+    (primary, secondary)
 }
 

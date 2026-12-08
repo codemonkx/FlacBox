@@ -27,16 +27,12 @@ pub fn render_album_detail(
     let header_t = ((eased - 0.15) / 0.85).clamp(0.0, 1.0);
     let tracks_t = ((eased - 0.25) / 0.75).clamp(0.0, 1.0);
     let hc = |color: Color32| color.gamma_multiply(header_t);
-    let panel_rect = ui.available_rect_before_wrap();
-    let full_pane_rect = Rect::from_min_max(
-        Pos2::new(panel_rect.min.x, 0.0),
-        Pos2::new(panel_rect.max.x, ctx.screen_rect().max.y),
-    );
+    let full_pane_rect = ctx.screen_rect();
 
     // Grounded full-canvas background (#18181C) fading cleanly over the grid
-    ui.painter().rect_filled(
+    ui.painter().with_clip_rect(full_pane_rect).rect_filled(
         full_pane_rect,
-        0.0,
+        CornerRadius::ZERO,
         Color32::from_rgba_unmultiplied(0x18, 0x18, 0x1C, (255.0 * eased).round() as u8),
     );
 
@@ -54,8 +50,8 @@ pub fn render_album_detail(
 
     let mut target_cover_rect = Rect::NOTHING;
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(panel_rect), |ui| {
-        ui.set_clip_rect(panel_rect);
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(full_pane_rect), |ui| {
+        ui.set_clip_rect(full_pane_rect);
 
         egui::ScrollArea::vertical()
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -155,7 +151,7 @@ pub fn render_album_detail(
         };
         let hero_radius = 10.0 + 2.0 * eased;
         let cover_alpha = if origin_rect.is_some() { 1.0 } else { eased };
-        let hero_painter = ui.painter().with_clip_rect(panel_rect);
+        let hero_painter = ui.painter().with_clip_rect(full_pane_rect);
 
         if let Some(tex) = covers.get_or_request_album(
             ctx,

@@ -269,14 +269,22 @@ pub fn render_lyrics_overlay(
 
     egui::Area::new(egui::Id::new("lyrics_fullscreen_overlay"))
         .order(Order::Foreground)
+        .constrain(false)
         .fixed_pos(overlay_rect.min)
         .interactable(open)
         .show(ctx, |ui| {
             ui.set_min_size(overlay_rect.size());
             ui.set_max_size(overlay_rect.size());
+            ui.set_clip_rect(overlay_rect);
 
             // Full-bleed dominant album-art color wash backdrop (fades in across t: 0.0 -> 0.85)
-            paint_color_wash_backdrop(ui.painter(), overlay_rect, glow1, glow2, bg_alpha);
+            paint_color_wash_backdrop(
+                &ui.painter().with_clip_rect(overlay_rect),
+                overlay_rect,
+                glow1,
+                glow2,
+                bg_alpha,
+            );
 
             // Floating Top Bar (< Library on top-left; global traffic lights on top-right)
             let top_rect = Rect::from_min_size(
@@ -790,6 +798,12 @@ fn paint_color_wash_backdrop(
         let b = ((c.b() as f32 * mul) + lift).clamp(10.0, 220.0).round() as u8;
         Color32::from_rgba_unmultiplied(r, g, b, a)
     };
+
+    painter.rect_filled(
+        rect,
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(18, 18, 22, (anim * 255.0).round() as u8),
+    );
 
     // Smooth 4-corner full-bleed linear/bilinear wash derived from the cover's palette.
     let mut bg_mesh = Mesh::default();

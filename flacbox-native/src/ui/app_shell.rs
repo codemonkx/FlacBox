@@ -1019,21 +1019,25 @@ impl eframe::App for FlacBoxApp {
         );
         self.sidebar_hover_t = sidebar_t;
 
-        // 1. Full-Bleed CentralPanel spanning 100% of viewport width (x = 0.0 .. screen_width)
+        // 1. Full-Bleed CentralPanel spanning 100% of viewport width/height with zero outer border
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(egui::Color32::from_rgb(0x1C, 0x1C, 0x20))
-                    .inner_margin(Margin {
-                        left: 20,
-                        right: 20,
-                        top: 14,
-                        bottom: 0,
-                    }),
+                    .fill(egui::Color32::from_rgb(24, 24, 28))
+                    .inner_margin(Margin::ZERO)
+                    .outer_margin(Margin::ZERO)
+                    .stroke(Stroke::NONE),
             )
             .show(ctx, |ui| {
+                let full_rect = ui.available_rect_before_wrap();
+                let padded_rect = egui::Rect::from_min_max(
+                    egui::pos2(full_rect.min.x + 20.0, full_rect.min.y + 14.0),
+                    egui::pos2(full_rect.max.x - 20.0, full_rect.max.y),
+                );
                 if self.tracks.is_empty() && self.active_view != NavView::Settings {
-                    view_action = render_welcome(ui);
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(padded_rect), |ui| {
+                        view_action = render_welcome(ui);
+                    });
                 } else {
                     let cur_path = self.current_path.as_deref();
                     let t = self.album_detail_t.clamp(0.0, 1.0);
@@ -1057,8 +1061,9 @@ impl eframe::App for FlacBoxApp {
                         .and_then(|p| self.tracks.iter().find(|t| t.path == p))
                         .map(|t| t.album.clone());
                     let active_album_ref = active_album.as_deref();
-                    let panel_rect = ui.available_rect_before_wrap();
-                    view_action = match self.active_view {
+                    let panel_rect = padded_rect;
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(padded_rect), |ui| {
+                        view_action = match self.active_view {
                         NavView::Recent => {
                             if dialog_active {
                                 if grid_alpha > 0.005 {
@@ -1226,6 +1231,7 @@ impl eframe::App for FlacBoxApp {
                             self.albums.len(),
                         ),
                     };
+                    });
 
                     if dialog_active {
                         if let Some(album_name) = self.selected_album.as_deref() {
@@ -1238,7 +1244,7 @@ impl eframe::App for FlacBoxApp {
                                     .collect();
                                 let mut detail_act = None;
                                 ui.allocate_new_ui(
-                                    egui::UiBuilder::new().max_rect(panel_rect),
+                                    egui::UiBuilder::new().max_rect(full_rect),
                                     |ui| {
                                         detail_act = render_album_detail(
                                             ui,

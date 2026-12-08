@@ -1113,7 +1113,12 @@ impl eframe::App for FlacBoxApp {
             self.play_next();
         }
         if snap.playing {
-            ctx.request_repaint_after(Duration::from_millis(40));
+            let interval_ms = if self.lyrics_open || self.lyrics_transition > 0.001 {
+                33
+            } else {
+                100
+            };
+            ctx.request_repaint_after(Duration::from_millis(interval_ms));
         }
 
         let mut sidebar_action = None;

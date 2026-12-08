@@ -646,8 +646,10 @@ pub fn render_lyrics_overlay(
                     if let Some(ms) = seek_ms {
                         action = Some(LyricsAction::SeekMs(ms));
                     }
-                    if animating || snap.playing {
+                    if animating {
                         ctx.request_repaint();
+                    } else if snap.playing {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(33));
                     }
                 } else {
                     ui.centered_and_justified(|ui| {

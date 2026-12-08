@@ -9,7 +9,7 @@ const CARD_BG: Color32 = Color32::from_rgb(35, 35, 40);
 const TOGGLE_CRIMSON: Color32 = Color32::from_rgb(0xFA, 0x2D, 0x48);
 const TOGGLE_OFF_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x3D);
 const STATUS_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
-const DESTRUCTIVE_RED: Color32 = Color32::from_rgb(0xFF, 0x45, 0x3A);
+const DESTRUCTIVE_RED: Color32 = Color32::from_rgb(0xFF, 0x69, 0x61);
 const TOP_ROW_H: f32 = 58.0;
 const BOTTOM_CARD_H: f32 = 138.0;
 

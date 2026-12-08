@@ -267,3 +267,61 @@ pub fn render_search_results(
     action
 }
 
+pub fn render_favorites_view(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    tracks: &[ScannedTrack],
+    current_path: Option<&str>,
+    covers: &mut CoverTextureCache,
+) -> Option<ViewAction> {
+    let mut action = None;
+
+    Frame::new()
+        .inner_margin(Margin::symmetric(32, 24))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Favorites")
+                        .size(theme::TEXT_PAGE)
+                        .strong()
+                        .color(theme::INK),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(format!("{} tracks", tracks.len()))
+                        .size(theme::TEXT_BODY)
+                        .color(theme::INK_FAINT),
+                );
+            });
+            ui.add_space(14.0);
+
+            if tracks.is_empty() {
+                ui.add_space(40.0);
+                ui.label(
+                    RichText::new("No favorite tracks yet — click the ♥ icon on the player pill to save favorites.")
+                        .size(theme::TEXT_BODY)
+                        .color(theme::INK_FAINT),
+                );
+            } else {
+                egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .auto_shrink([false, false])
+                    .show_rows(ui, 44.0, tracks.len() + 1, |ui, row_range| {
+                        for idx in row_range {
+                            if idx >= tracks.len() {
+                                ui.add_space(76.0);
+                                continue;
+                            }
+                            let track = &tracks[idx];
+                            let is_active = current_path == Some(track.path.as_str());
+                            if render_track_row(ui, ctx, track, None, is_active, covers) {
+                                action = Some(ViewAction::PlayTrack(track.path.clone()));
+                            }
+                        }
+                    });
+            }
+        });
+
+    action
+}
+

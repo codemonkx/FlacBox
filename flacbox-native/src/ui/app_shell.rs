@@ -24,7 +24,7 @@ use super::{
     views::{
         album_detail::render_album_detail,
         albums_grid::{render_albums_view, render_recently_added},
-        lists::{render_artists_view, render_search_results, render_songs_view},
+        lists::{render_artists_view, render_favorites_view, render_search_results, render_songs_view},
         settings::render_settings_view,
         welcome::render_welcome,
         ViewAction,
@@ -146,7 +146,7 @@ impl FlacBoxApp {
             current_path: None,
             queue: Vec::new(),
             history: Vec::new(),
-            active_view: NavView::Recent,
+            active_view: NavView::Albums,
             selected_album: None,
             album_origin_rect: None,
             album_detail_open: false,
@@ -880,6 +880,51 @@ impl eframe::App for FlacBoxApp {
                                 )
                             }
                         }
+                        NavView::HiRes => {
+                            let hires_albums: Vec<AlbumInfo> =
+                                self.albums.iter().filter(|a| a.is_hires).cloned().collect();
+                            if dialog_active {
+                                if grid_alpha > 0.005 {
+                                    ui.allocate_new_ui(
+                                        egui::UiBuilder::new().max_rect(panel_rect),
+                                        |ui| {
+                                            ui.disable();
+                                            ui.set_opacity(grid_alpha);
+                                            let _ = render_albums_view(
+                                                ui,
+                                                ctx,
+                                                &hires_albums,
+                                                hidden_album,
+                                                &mut self.albums_scroll_y,
+                                                lock_scroll,
+                                                &mut self.covers,
+                                            );
+                                        },
+                                    );
+                                }
+                                None
+                            } else {
+                                render_albums_view(
+                                    ui,
+                                    ctx,
+                                    &hires_albums,
+                                    None,
+                                    &mut self.albums_scroll_y,
+                                    lock_scroll,
+                                    &mut self.covers,
+                                )
+                            }
+                        }
+                        NavView::Favorites => {
+                            let fav_tracks: Vec<ScannedTrack> = Vec::new();
+                            render_favorites_view(
+                                ui,
+                                ctx,
+                                &fav_tracks,
+                                cur_path,
+                                &mut self.covers,
+                            )
+                        }
                         NavView::Artists => render_artists_view(
                             ui,
                             ctx,
@@ -1033,6 +1078,7 @@ impl eframe::App for FlacBoxApp {
             let card_w = 216.0;
             let card_h = (screen.height() - 120.0).max(260.0);
 
+            let hires_count = self.albums.iter().filter(|a| a.is_hires).count();
             egui::Area::new(egui::Id::new("floating_glass_sidebar"))
                 .order(egui::Order::Foreground)
                 .movable(false)
@@ -1041,7 +1087,7 @@ impl eframe::App for FlacBoxApp {
                 .show(ctx, |ui| {
                     ui.set_clip_rect(screen);
                     Frame::new()
-                        .fill(egui::Color32::from_rgba_unmultiplied(22, 22, 26, 242))
+                        .fill(egui::Color32::from_rgba_unmultiplied(22, 22, 27, 244))
                         .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(26)))
                         .corner_radius(egui::CornerRadius::same(22))
                         .shadow(egui::Shadow {
@@ -1060,6 +1106,11 @@ impl eframe::App for FlacBoxApp {
                                 self.active_view,
                                 &mut self.search,
                                 focus_req,
+                                self.albums.len(),
+                                self.tracks.len(),
+                                self.artists.len(),
+                                hires_count,
+                                0,
                             );
                             sidebar_action = act;
                             self.sidebar_search_focused = focused;
@@ -1115,13 +1166,28 @@ impl eframe::App for FlacBoxApp {
         if let Some(act) = sidebar_action {
             match act {
                 SidebarAction::Navigate(v) => {
-                    if v != NavView::Albums {
+                    if !matches!(v, NavView::Albums | NavView::Recent | NavView::HiRes) {
                         self.selected_album = None;
                         self.album_origin_rect = None;
                         self.album_detail_open = false;
                         self.album_detail_t = 0.0;
                     }
                     self.active_view = v;
+                }
+                SidebarAction::ShuffleLibrary => {
+                    if !self.tracks.is_empty() {
+                        self.shuffle = true;
+                        let mut paths: Vec<String> =
+                            self.tracks.iter().map(|t| t.path.clone()).collect();
+                        let nanos = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.subsec_nanos() as usize)
+                            .unwrap_or(0);
+                        let start_idx = nanos % paths.len();
+                        let first = paths.swap_remove(start_idx);
+                        self.queue = paths;
+                        self.play_path(&first, true);
+                    }
                 }
             }
         }

@@ -56,3 +56,11 @@ chmod +x install.sh && ./install.sh
 ```
 
 `install.sh` verifies all required toolchain and system headers up front, builds the stripped release binary, installs it to `~/.local/bin/flacbox` (or `/usr/local/bin/flacbox` if writable), and registers the desktop launcher entry and icon.
+
+### Uninstall
+
+```bash
+chmod +x uninstall.sh && ./uninstall.sh
+```
+
+Pass `--purge` to also remove cached library index, artwork cache, and session state (`~/.config/flacbox`, `~/.cache/flacbox`). Your music files are never touched.

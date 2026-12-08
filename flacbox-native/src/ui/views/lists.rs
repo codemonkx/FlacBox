@@ -225,7 +225,10 @@ pub fn render_search_results(
                             .corner_radius(CornerRadius::same(8))
                             .stroke(Stroke::new(1.0_f32, theme::LINE));
                         if ui.add(btn).clicked() {
-                            action = Some(ViewAction::OpenAlbum(album.title.clone()));
+                            action = Some(ViewAction::OpenAlbum {
+                                album: album.title.clone(),
+                                origin_rect: None,
+                            });
                         }
                     }
                 });

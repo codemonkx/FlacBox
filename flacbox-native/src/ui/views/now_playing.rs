@@ -103,7 +103,10 @@ pub fn render_now_playing_view(
                                     )
                                     .clicked()
                                 {
-                                    action = Some(ViewAction::OpenAlbum(track.album.clone()));
+                                    action = Some(ViewAction::OpenAlbum {
+                                        album: track.album.clone(),
+                                        origin_rect: None,
+                                    });
                                 }
 
                                 ui.add_space(12.0);

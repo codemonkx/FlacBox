@@ -14,6 +14,7 @@ pub fn render_recently_added(
     tracks: &[ScannedTrack],
     albums: &[AlbumInfo],
     current_path: Option<&str>,
+    hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
@@ -65,7 +66,9 @@ pub fn render_recently_added(
                     ui.add_space(12.0);
 
                     let recent_albums: Vec<&AlbumInfo> = albums.iter().take(20).collect();
-                    if let Some(a) = render_album_grid_slice(ui, ctx, &recent_albums, covers) {
+                    if let Some(a) =
+                        render_album_grid_slice(ui, ctx, &recent_albums, hidden_album, covers)
+                    {
                         action = Some(a);
                     }
 
@@ -95,6 +98,7 @@ pub fn render_albums_view(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     albums: &[AlbumInfo],
+    hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
@@ -143,7 +147,14 @@ pub fn render_albums_view(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = gap;
                             for album in &albums[start..end] {
-                                if let Some(a) = render_album_card(ui, ctx, album, card_w, covers) {
+                                if let Some(a) = render_album_card(
+                                    ui,
+                                    ctx,
+                                    album,
+                                    card_w,
+                                    hidden_album == Some(album.title.as_str()),
+                                    covers,
+                                ) {
                                     action = Some(a);
                                 }
                             }
@@ -160,6 +171,7 @@ fn render_album_grid_slice(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     albums: &[&AlbumInfo],
+    hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
@@ -172,7 +184,14 @@ fn render_album_grid_slice(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for album in chunk {
-                if let Some(a) = render_album_card(ui, ctx, album, card_w, covers) {
+                if let Some(a) = render_album_card(
+                    ui,
+                    ctx,
+                    album,
+                    card_w,
+                    hidden_album == Some(album.title.as_str()),
+                    covers,
+                ) {
                     action = Some(a);
                 }
             }
@@ -187,6 +206,7 @@ fn render_album_card(
     ctx: &egui::Context,
     album: &AlbumInfo,
     card_w: f32,
+    hide_cover: bool,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let total_h = card_w + 42.0;
@@ -202,7 +222,7 @@ fn render_album_card(
     let c = |color: Color32| color.gamma_multiply(alpha);
 
     // Soft ambient shadow on hover
-    if hover_t > 0.01 {
+    if hover_t > 0.01 && !hide_cover {
         for (expand, y_off, shadow_alpha) in
             [(6.0_f32, 6.0_f32, 0.24_f32), (2.0_f32, 3.0_f32, 0.20_f32)]
         {
@@ -214,64 +234,66 @@ fn render_album_card(
         }
     }
 
-    if let Some(tex) = covers.get_or_request_album(
-        ctx,
-        album.cover_file.as_deref(),
-        &album.first_track_path,
-        &album.title,
-        &album.artist,
-        CoverSize::Grid280,
-    ) {
-        paint_rounded_image(
-            ui.painter(),
-            scaled_art,
-            tex,
-            theme::RADIUS_CARD,
-            Color32::from_white_alpha((255.0 * alpha).round() as u8),
-        );
-    } else {
-        paint_art_variant_alpha(
-            ui.painter(),
-            scaled_art,
-            ArtVariant::from_str(&album.art),
-            theme::RADIUS_CARD,
-            alpha,
-        );
-    }
+    if !hide_cover {
+        if let Some(tex) = covers.get_or_request_album(
+            ctx,
+            album.cover_file.as_deref(),
+            &album.first_track_path,
+            &album.title,
+            &album.artist,
+            CoverSize::Grid280,
+        ) {
+            paint_rounded_image(
+                ui.painter(),
+                scaled_art,
+                tex,
+                theme::RADIUS_CARD,
+                Color32::from_white_alpha((255.0 * alpha).round() as u8),
+            );
+        } else {
+            paint_art_variant_alpha(
+                ui.painter(),
+                scaled_art,
+                ArtVariant::from_str(&album.art),
+                theme::RADIUS_CARD,
+                alpha,
+            );
+        }
 
-    // Subtle cover border that brightens on hover (rgba(255, 255, 255, 0.12))
-    let border_a = ((10.0 + 21.0 * hover_t) * alpha).round() as u8;
-    ui.painter().rect_stroke(
-        scaled_art,
-        theme::RADIUS_CARD,
-        Stroke::new(1.0_f32, Color32::from_white_alpha(border_a)),
-        egui::StrokeKind::Inside,
-    );
-
-    // Subtle HI-RES badge in top-right corner for high-res albums
-    if album.is_hires {
-        let badge_rect = Rect::from_min_size(
-            Pos2::new(scaled_art.max.x - 52.0, scaled_art.min.y + 8.0),
-            egui::vec2(44.0, 16.0),
-        );
-        ui.painter().rect_filled(
-            badge_rect,
-            4.0,
-            c(Color32::from_rgba_unmultiplied(18, 18, 22, 196)),
-        );
+        // Subtle cover border that brightens on hover (rgba(255, 255, 255, 0.12))
+        let border_a = ((10.0 + 21.0 * hover_t) * alpha).round() as u8;
         ui.painter().rect_stroke(
-            badge_rect,
-            4.0,
-            Stroke::new(0.8_f32, c(Color32::from_white_alpha(40))),
+            scaled_art,
+            theme::RADIUS_CARD,
+            Stroke::new(1.0_f32, Color32::from_white_alpha(border_a)),
             egui::StrokeKind::Inside,
         );
-        ui.painter().text(
-            badge_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "HI-RES",
-            egui::FontId::proportional(8.5),
-            c(Color32::from_white_alpha(230)),
-        );
+
+        // Subtle HI-RES badge in top-right corner for high-res albums
+        if album.is_hires {
+            let badge_rect = Rect::from_min_size(
+                Pos2::new(scaled_art.max.x - 52.0, scaled_art.min.y + 8.0),
+                egui::vec2(44.0, 16.0),
+            );
+            ui.painter().rect_filled(
+                badge_rect,
+                4.0,
+                c(Color32::from_rgba_unmultiplied(18, 18, 22, 196)),
+            );
+            ui.painter().rect_stroke(
+                badge_rect,
+                4.0,
+                Stroke::new(0.8_f32, c(Color32::from_white_alpha(40))),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "HI-RES",
+                egui::FontId::proportional(8.5),
+                c(Color32::from_white_alpha(230)),
+            );
+        }
     }
 
     // Hover bottom-right frosted circular Play overlay (36x36px)
@@ -336,7 +358,10 @@ fn render_album_card(
             shuffle: false,
         })
     } else if resp.clicked() {
-        Some(ViewAction::OpenAlbum(album.title.clone()))
+        Some(ViewAction::OpenAlbum {
+            album: album.title.clone(),
+            origin_rect: Some(scaled_art),
+        })
     } else {
         None
     }

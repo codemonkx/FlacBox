@@ -14,12 +14,15 @@ pub fn render_album_detail(
     album: &AlbumInfo,
     album_tracks: &[&ScannedTrack],
     current_path: Option<&str>,
-    transition_t: f32,
+    origin_rect: Option<Rect>,
+    eased_t: f32,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
-    let eased = transition_t.clamp(0.0, 1.0);
-    let c = |color: Color32| color.gamma_multiply(eased);
+    let eased = eased_t.clamp(0.0, 1.0);
+    let header_t = ((eased - 0.15) / 0.85).clamp(0.0, 1.0);
+    let tracks_t = ((eased - 0.25) / 0.75).clamp(0.0, 1.0);
+    let hc = |color: Color32| color.gamma_multiply(header_t);
     let panel_rect = ui.available_rect_before_wrap();
 
     // Grounded full-canvas background (#18181C) fading cleanly over the grid
@@ -29,16 +32,10 @@ pub fn render_album_detail(
         Color32::from_rgba_unmultiplied(0x18, 0x18, 0x1C, (255.0 * eased).round() as u8),
     );
 
-    // Subtle 0.97 -> 1.0 scale settle and +18px -> 0px vertical slide
-    let scale = 0.97 + 0.03 * eased;
-    let dy = 18.0 * (1.0 - eased);
-    let settled_rect =
-        Rect::from_center_size(panel_rect.center(), panel_rect.size() * scale)
-            .translate(egui::vec2(0.0, dy));
+    let mut target_cover_rect = Rect::NOTHING;
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(settled_rect), |ui| {
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(panel_rect), |ui| {
         ui.set_clip_rect(panel_rect);
-        ui.set_opacity(eased);
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -46,104 +43,138 @@ pub fn render_album_detail(
                 Frame::new()
                     .inner_margin(Margin::symmetric(28, 24))
                     .show(ui, |ui| {
-                        if ui
-                            .button(
-                                RichText::new("‹ Albums")
-                                    .size(theme::TEXT_BODY)
-                                    .color(c(theme::INK_SOFT)),
-                            )
-                            .clicked()
-                        {
-                            action = Some(ViewAction::BackToAlbums);
-                        }
+                        ui.scope(|ui| {
+                            ui.set_opacity(header_t);
+                            if ui
+                                .button(
+                                    RichText::new("‹ Albums")
+                                        .size(theme::TEXT_BODY)
+                                        .color(hc(theme::INK_SOFT)),
+                                )
+                                .clicked()
+                            {
+                                action = Some(ViewAction::BackToAlbums);
+                            }
+                        });
 
                         ui.add_space(18.0);
                         ui.horizontal(|ui| {
                             let (art_rect, _) =
                                 ui.allocate_exact_size(egui::vec2(210.0, 210.0), Sense::hover());
-                            if let Some(tex) = covers.get_or_request_album(
-                                ctx,
-                                album.cover_file.as_deref(),
-                                &album.first_track_path,
-                                &album.title,
-                                &album.artist,
-                                CoverSize::Full720,
-                            ) {
-                                paint_rounded_image(
-                                    ui.painter(),
-                                    art_rect,
-                                    tex,
-                                    12.0,
-                                    Color32::from_white_alpha((255.0 * eased).round() as u8),
-                                );
-                            } else {
-                                paint_art_variant_alpha(
-                                    ui.painter(),
-                                    art_rect,
-                                    ArtVariant::from_str(&album.art),
-                                    12.0,
-                                    eased,
-                                );
-                            }
+                            target_cover_rect = art_rect;
 
-                            ui.add_space(24.0);
-                            ui.vertical(|ui| {
-                                ui.add_space(16.0);
-                                ui.label(
-                                    RichText::new(&album.title)
-                                        .size(theme::TEXT_HERO)
-                                        .strong()
-                                        .color(c(theme::INK)),
-                                );
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new(&album.artist)
-                                        .size(theme::TEXT_SECTION)
-                                        .color(c(theme::INK_SOFT)),
-                                );
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} • {} tracks • {}",
-                                        album.codec,
-                                        album.track_count,
-                                        format_duration(album.duration_ms)
-                                    ))
-                                    .size(theme::TEXT_META)
-                                    .color(c(theme::INK_DIM)),
-                                );
-                                ui.add_space(18.0);
-                                ui.horizontal(|ui| {
-                                    if accent_button(ui, "▶  Play", true, eased) {
-                                        action = Some(ViewAction::PlayAlbum {
-                                            album: album.title.clone(),
-                                            shuffle: false,
-                                        });
-                                    }
-                                    ui.add_space(10.0);
-                                    if accent_button(ui, "⇄  Shuffle", false, eased) {
-                                        action = Some(ViewAction::PlayAlbum {
-                                            album: album.title.clone(),
-                                            shuffle: true,
-                                        });
-                                    }
+                            ui.add_space(24.0 + 18.0 * (1.0 - header_t));
+                            ui.scope(|ui| {
+                                ui.set_opacity(header_t);
+                                ui.vertical(|ui| {
+                                    ui.add_space(16.0);
+                                    ui.label(
+                                        RichText::new(&album.title)
+                                            .size(theme::TEXT_HERO)
+                                            .strong()
+                                            .color(hc(theme::INK)),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(&album.artist)
+                                            .size(theme::TEXT_SECTION)
+                                            .color(hc(theme::INK_SOFT)),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} • {} tracks • {}",
+                                            album.codec,
+                                            album.track_count,
+                                            format_duration(album.duration_ms)
+                                        ))
+                                        .size(theme::TEXT_META)
+                                        .color(hc(theme::INK_DIM)),
+                                    );
+                                    ui.add_space(18.0);
+                                    ui.horizontal(|ui| {
+                                        if accent_button(ui, "▶  Play", true, header_t) {
+                                            action = Some(ViewAction::PlayAlbum {
+                                                album: album.title.clone(),
+                                                shuffle: false,
+                                            });
+                                        }
+                                        ui.add_space(10.0);
+                                        if accent_button(ui, "⇄  Shuffle", false, header_t) {
+                                            action = Some(ViewAction::PlayAlbum {
+                                                album: album.title.clone(),
+                                                shuffle: true,
+                                            });
+                                        }
+                                    });
                                 });
                             });
                         });
 
-                        ui.add_space(24.0);
-                        for (idx, track) in album_tracks.iter().enumerate() {
-                            let is_active = current_path == Some(track.path.as_str());
-                            if render_track_row(ui, ctx, track, Some(idx), is_active, covers) {
-                                action = Some(ViewAction::PlayTrack(track.path.clone()));
+                        ui.add_space(24.0 + 16.0 * (1.0 - tracks_t));
+                        ui.scope(|ui| {
+                            ui.set_opacity(tracks_t);
+                            for (idx, track) in album_tracks.iter().enumerate() {
+                                let is_active = current_path == Some(track.path.as_str());
+                                if render_track_row(ui, ctx, track, Some(idx), is_active, covers) {
+                                    action = Some(ViewAction::PlayTrack(track.path.clone()));
+                                }
                             }
-                        }
+                        });
                         ui.add_space(76.0);
                     });
             });
     });
 
+    // Shared-element hero cover morphing between grid thumbnail rect and detail header rect
+    if target_cover_rect != Rect::NOTHING {
+        let hero_rect = match origin_rect {
+            Some(orig) => lerp_rect(orig, target_cover_rect, eased),
+            None => target_cover_rect,
+        };
+        let hero_radius = 10.0 + 2.0 * eased;
+        let cover_alpha = if origin_rect.is_some() { 1.0 } else { eased };
+        let hero_painter = ui.painter().with_clip_rect(panel_rect);
+
+        if let Some(tex) = covers.get_or_request_album(
+            ctx,
+            album.cover_file.as_deref(),
+            &album.first_track_path,
+            &album.title,
+            &album.artist,
+            CoverSize::Full720,
+        ) {
+            paint_rounded_image(
+                &hero_painter,
+                hero_rect,
+                tex,
+                hero_radius,
+                Color32::from_white_alpha((255.0 * cover_alpha).round() as u8),
+            );
+        } else {
+            paint_art_variant_alpha(
+                &hero_painter,
+                hero_rect,
+                ArtVariant::from_str(&album.art),
+                hero_radius,
+                cover_alpha,
+            );
+        }
+    }
+
     action
+}
+
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    let min = egui::Pos2::new(
+        a.min.x + (b.min.x - a.min.x) * t,
+        a.min.y + (b.min.y - a.min.y) * t,
+    );
+    let max = egui::Pos2::new(
+        a.max.x + (b.max.x - a.max.x) * t,
+        a.max.y + (b.max.y - a.max.y) * t,
+    );
+    Rect::from_min_max(min, max)
 }
 
 fn accent_button(ui: &mut egui::Ui, label: &str, primary: bool, alpha: f32) -> bool {

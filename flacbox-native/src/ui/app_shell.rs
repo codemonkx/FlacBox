@@ -673,6 +673,24 @@ impl FlacBoxApp {
 
 impl eframe::App for FlacBoxApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.input_mut(|i| {
+            if !i.modifiers.ctrl {
+                i.raw_scroll_delta *= 2.8;
+                i.smooth_scroll_delta *= 2.8;
+                for ev in &mut i.events {
+                    if let egui::Event::MouseWheel {
+                        delta, modifiers, ..
+                    } = ev
+                    {
+                        if !modifiers.ctrl {
+                            delta.x *= 2.8;
+                            delta.y *= 2.8;
+                        }
+                    }
+                }
+            }
+        });
+
         let (is_focused, focus_event) = ctx.input(|i| {
             let ev = i
                 .events

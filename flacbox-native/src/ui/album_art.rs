@@ -11,6 +11,8 @@ use egui::{
     Color32, ColorImage, Pos2, Rect, TextureHandle, TextureId, TextureOptions,
 };
 
+use crate::library_store::{ensure_cover_cached_for_track, extract_original_cover_bytes};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArtVariant {
     Sunset,
@@ -83,6 +85,7 @@ struct CacheKey {
 
 struct DecodeJob {
     key: CacheKey,
+    fallback: Option<(String, String, String)>,
     ctx: egui::Context,
 }
 
@@ -112,7 +115,25 @@ impl CoverTextureCache {
             .name("flacbox-cover-decode".to_string())
             .spawn(move || {
                 while let Ok(job) = job_rx.recv() {
-                    let image = decode_cover_file(&job.key.path, job.key.size);
+                    let mut image = if !job.key.path.starts_with("track:")
+                        && PathBuf::from(&job.key.path).is_file()
+                    {
+                        decode_cover_file(&job.key.path, job.key.size)
+                    } else {
+                        None
+                    };
+                    if image.is_none() {
+                        if let Some((track_path, album, artist)) = job.fallback.as_ref() {
+                            if let Some(cached) =
+                                ensure_cover_cached_for_track(track_path, album, artist)
+                            {
+                                image = decode_cover_file(&cached, job.key.size);
+                            }
+                            if image.is_none() {
+                                image = decode_original_cover_resized(track_path, job.key.size);
+                            }
+                        }
+                    }
                     let ctx = job.ctx.clone();
                     let _ = result_tx.send(DecodedImage {
                         key: job.key,
@@ -175,9 +196,47 @@ impl CoverTextureCache {
         path: &str,
         size: CoverSize,
     ) -> Option<TextureId> {
+        self.get_or_request_with_fallback(ctx, Some(path), None, "", "", size)
+    }
+
+    pub fn get_or_request_album(
+        &mut self,
+        ctx: &egui::Context,
+        cover_file: Option<&str>,
+        first_track_path: &str,
+        album_title: &str,
+        album_artist: &str,
+        size: CoverSize,
+    ) -> Option<TextureId> {
+        self.get_or_request_with_fallback(
+            ctx,
+            cover_file,
+            Some(first_track_path),
+            album_title,
+            album_artist,
+            size,
+        )
+    }
+
+    fn get_or_request_with_fallback(
+        &mut self,
+        ctx: &egui::Context,
+        cover_file: Option<&str>,
+        fallback_track: Option<&str>,
+        album_title: &str,
+        album_artist: &str,
+        size: CoverSize,
+    ) -> Option<TextureId> {
+        let key_path = match cover_file.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(cf) => cf.to_string(),
+            None => match fallback_track {
+                Some(tp) => format!("track:{tp}"),
+                None => return None,
+            },
+        };
         let key = CacheKey {
             epoch: self.epoch,
-            path: path.to_string(),
+            path: key_path,
             size,
         };
         if let Some(handle) = self.textures.get(&key) {
@@ -189,6 +248,13 @@ impl CoverTextureCache {
             self.in_flight.insert(key.clone());
             let _ = self.job_tx.send(DecodeJob {
                 key,
+                fallback: fallback_track.map(|tp| {
+                    (
+                        tp.to_string(),
+                        album_title.to_string(),
+                        album_artist.to_string(),
+                    )
+                }),
                 ctx: ctx.clone(),
             });
         }
@@ -218,6 +284,23 @@ impl CoverTextureCache {
         self.lru.push_back(key.clone());
         self.textures.insert(key, handle);
     }
+}
+
+fn decode_original_cover_resized(track_path: &str, size: CoverSize) -> Option<ColorImage> {
+    let bytes = extract_original_cover_bytes(track_path)?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let max_dim = size.max_dim();
+    let resized = if img.width() > max_dim || img.height() > max_dim {
+        img.thumbnail(max_dim, max_dim)
+    } else {
+        img
+    };
+    let rgba = resized.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some(ColorImage::from_rgba_unmultiplied(
+        [w as usize, h as usize],
+        rgba.as_raw(),
+    ))
 }
 
 fn decode_cover_file(path: &str, size: CoverSize) -> Option<ColorImage> {

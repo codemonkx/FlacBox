@@ -61,26 +61,21 @@ pub fn render_album_detail(
                         ui.horizontal(|ui| {
                             let (art_rect, _) =
                                 ui.allocate_exact_size(egui::vec2(210.0, 210.0), Sense::hover());
-                            if let Some(cf) = album.cover_file.as_deref() {
-                                if let Some(tex) =
-                                    covers.get_or_request(ctx, cf, CoverSize::Full720)
-                                {
-                                    paint_rounded_image(
-                                        ui.painter(),
-                                        art_rect,
-                                        tex,
-                                        12.0,
-                                        Color32::from_white_alpha((255.0 * eased).round() as u8),
-                                    );
-                                } else {
-                                    paint_art_variant_alpha(
-                                        ui.painter(),
-                                        art_rect,
-                                        ArtVariant::from_str(&album.art),
-                                        12.0,
-                                        eased,
-                                    );
-                                }
+                            if let Some(tex) = covers.get_or_request_album(
+                                ctx,
+                                album.cover_file.as_deref(),
+                                &album.first_track_path,
+                                &album.title,
+                                &album.artist,
+                                CoverSize::Full720,
+                            ) {
+                                paint_rounded_image(
+                                    ui.painter(),
+                                    art_rect,
+                                    tex,
+                                    12.0,
+                                    Color32::from_white_alpha((255.0 * eased).round() as u8),
+                                );
                             } else {
                                 paint_art_variant_alpha(
                                     ui.painter(),

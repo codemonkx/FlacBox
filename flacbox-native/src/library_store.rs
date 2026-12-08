@@ -58,6 +58,7 @@ pub struct AlbumInfo {
     pub id: String,
     pub title: String,
     pub artist: String,
+    pub first_track_path: String,
     pub track_count: usize,
     pub duration_ms: u64,
     pub codec: String,
@@ -511,6 +512,15 @@ fn extract_cover(
 /// Extract the original, unresized embedded artwork bytes (or sidecar cover image) directly from disk.
 pub fn extract_original_cover_bytes(track_path: &str) -> Option<Vec<u8>> {
     let p = Path::new(track_path);
+    let parse_options = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
+    if let Ok(probe) = Probe::open(p) {
+        if let Ok(tagged) = probe.options(parse_options).read() {
+            let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+            if let Some(pic) = tag.and_then(|t| t.pictures().first()) {
+                return Some(pic.data().to_vec());
+            }
+        }
+    }
     if let Ok(tagged) = lofty::read_from_path(p) {
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
         if let Some(pic) = tag.and_then(|t| t.pictures().first()) {
@@ -539,6 +549,39 @@ pub fn extract_original_cover_bytes(track_path: &str) -> Option<Vec<u8>> {
         }
     }
     None
+}
+
+/// Extract embedded or folder artwork from `track_path`, write a cached thumbnail to disk
+/// if missing, and return the cached thumbnail path.
+pub fn ensure_cover_cached_for_track(track_path: &str, album: &str, artist: &str) -> Option<String> {
+    let cache_dir = app_data_dir().ok()?.join("cache").join("covers");
+    let _ = fs::create_dir_all(&cache_dir);
+    let key = format!("{:016x}", fnv1a(&format!("{album}::{artist}")));
+    let out_path = cache_dir.join(format!("{key}.jpg"));
+    if out_path.is_file() {
+        return Some(out_path.to_string_lossy().to_string());
+    }
+    let bytes = extract_original_cover_bytes(track_path)?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let thumb = if img.width() > COVER_SIZE_LARGE || img.height() > COVER_SIZE_LARGE {
+        img.thumbnail(COVER_SIZE_LARGE, COVER_SIZE_LARGE)
+    } else {
+        img
+    };
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = cache_dir.join(format!("{key}.{seq}.tmp.jpg"));
+    thumb
+        .to_rgb8()
+        .save_with_format(&tmp_path, image::ImageFormat::Jpeg)
+        .ok()?;
+    if fs::rename(&tmp_path, &out_path).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    if out_path.is_file() {
+        Some(out_path.to_string_lossy().to_string())
+    } else {
+        None
+    }
 }
 
 fn read_sidecar_lrc(path: &Path) -> Option<String> {
@@ -667,6 +710,7 @@ pub fn build_albums(tracks: &[ScannedTrack]) -> Vec<AlbumInfo> {
                         .trim()
                         .to_string()
                 }),
+                first_track_path: t.path.clone(),
                 track_count: 0,
                 duration_ms: 0,
                 codec: format_codec_badge(&t.codec),

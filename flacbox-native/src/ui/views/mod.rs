@@ -78,24 +78,21 @@ pub fn render_track_row(
         x += 28.0;
     } else {
         let art_rect = Rect::from_min_size(Pos2::new(x, rect.center().y - 16.0), egui::vec2(32.0, 32.0));
-        if let Some(cf) = track.cover_file.as_deref() {
-            if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
-                paint_rounded_image(
-                    ui.painter(),
-                    art_rect,
-                    tex,
-                    6.0,
-                    Color32::from_white_alpha((255.0 * alpha).round() as u8),
-                );
-            } else {
-                paint_art_variant_alpha(
-                    ui.painter(),
-                    art_rect,
-                    ArtVariant::from_str(&track.art),
-                    6.0,
-                    alpha,
-                );
-            }
+        if let Some(tex) = covers.get_or_request_album(
+            ctx,
+            track.cover_file.as_deref(),
+            &track.path,
+            &track.album,
+            track.album_artist.as_deref().unwrap_or(&track.artist),
+            CoverSize::Grid280,
+        ) {
+            paint_rounded_image(
+                ui.painter(),
+                art_rect,
+                tex,
+                6.0,
+                Color32::from_white_alpha((255.0 * alpha).round() as u8),
+            );
         } else {
             paint_art_variant_alpha(
                 ui.painter(),

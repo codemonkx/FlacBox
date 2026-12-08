@@ -214,24 +214,21 @@ fn render_album_card(
         }
     }
 
-    if let Some(cf) = album.cover_file.as_deref() {
-        if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
-            paint_rounded_image(
-                ui.painter(),
-                scaled_art,
-                tex,
-                theme::RADIUS_CARD,
-                Color32::from_white_alpha((255.0 * alpha).round() as u8),
-            );
-        } else {
-            paint_art_variant_alpha(
-                ui.painter(),
-                scaled_art,
-                ArtVariant::from_str(&album.art),
-                theme::RADIUS_CARD,
-                alpha,
-            );
-        }
+    if let Some(tex) = covers.get_or_request_album(
+        ctx,
+        album.cover_file.as_deref(),
+        &album.first_track_path,
+        &album.title,
+        &album.artist,
+        CoverSize::Grid280,
+    ) {
+        paint_rounded_image(
+            ui.painter(),
+            scaled_art,
+            tex,
+            theme::RADIUS_CARD,
+            Color32::from_white_alpha((255.0 * alpha).round() as u8),
+        );
     } else {
         paint_art_variant_alpha(
             ui.painter(),

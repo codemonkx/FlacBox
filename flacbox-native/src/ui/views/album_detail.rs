@@ -1,8 +1,12 @@
-use egui::{Color32, CornerRadius, Frame, Margin, Rect, RichText, Sense, Stroke};
+use egui::{
+    epaint::{Mesh, Vertex},
+    Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
+};
 
 use crate::library_store::{format_duration, AlbumInfo, ScannedTrack};
 use crate::ui::album_art::{
-    paint_art_variant_alpha, paint_rounded_image, ArtVariant, CoverSize, CoverTextureCache,
+    ambient_fallback_palette, paint_art_variant_alpha, paint_radial_glow, paint_rounded_image,
+    ArtVariant, CoverSize, CoverTextureCache,
 };
 use crate::ui::theme;
 
@@ -30,6 +34,18 @@ pub fn render_album_detail(
         panel_rect,
         0.0,
         Color32::from_rgba_unmultiplied(0x18, 0x18, 0x1C, (255.0 * eased).round() as u8),
+    );
+
+    // Artwork-driven ambient gradient wash behind header & upper tracklist
+    let (primary, secondary) = covers
+        .album_palette(album.cover_file.as_deref(), &album.first_track_path)
+        .unwrap_or_else(|| ambient_fallback_palette(&album.art));
+    paint_album_ambient_wash(
+        &ui.painter().with_clip_rect(panel_rect),
+        panel_rect,
+        primary,
+        secondary,
+        eased,
     );
 
     let mut target_cover_rect = Rect::NOTHING;
@@ -164,6 +180,63 @@ pub fn render_album_detail(
     }
 
     action
+}
+
+fn paint_album_ambient_wash(
+    painter: &egui::Painter,
+    rect: Rect,
+    primary: Color32,
+    secondary: Color32,
+    alpha: f32,
+) {
+    if alpha <= 0.005 {
+        return;
+    }
+    let a = (255.0 * alpha).round() as u8;
+    let tone = |c: Color32, mul: f32, lift: f32| -> Color32 {
+        let r = ((c.r() as f32 * mul) + lift).clamp(16.0, 150.0).round() as u8;
+        let g = ((c.g() as f32 * mul) + lift).clamp(16.0, 150.0).round() as u8;
+        let b = ((c.b() as f32 * mul) + lift).clamp(20.0, 150.0).round() as u8;
+        Color32::from_rgba_unmultiplied(r, g, b, a)
+    };
+
+    let tl = tone(primary, 0.38, 14.0);
+    let tr = tone(secondary, 0.28, 12.0);
+    let mid_l = tone(primary, 0.14, 18.0);
+    let mid_r = tone(secondary, 0.10, 18.0);
+    let base = Color32::from_rgba_unmultiplied(0x18, 0x18, 0x1C, a);
+    let mid_y = (rect.min.y + 310.0).min(rect.max.y);
+    let fade_y = (rect.min.y + 520.0).min(rect.max.y);
+
+    let mut mesh = Mesh::default();
+    // Row 0: top
+    mesh.vertices.push(Vertex { pos: rect.left_top(), uv: Pos2::ZERO, color: tl });
+    mesh.vertices.push(Vertex { pos: rect.right_top(), uv: Pos2::ZERO, color: tr });
+    // Row 1: mid header/tracklist transition
+    mesh.vertices.push(Vertex { pos: Pos2::new(rect.min.x, mid_y), uv: Pos2::ZERO, color: mid_l });
+    mesh.vertices.push(Vertex { pos: Pos2::new(rect.max.x, mid_y), uv: Pos2::ZERO, color: mid_r });
+    // Row 2: base #18181C
+    mesh.vertices.push(Vertex { pos: Pos2::new(rect.min.x, fade_y), uv: Pos2::ZERO, color: base });
+    mesh.vertices.push(Vertex { pos: Pos2::new(rect.max.x, fade_y), uv: Pos2::ZERO, color: base });
+
+    mesh.indices.extend_from_slice(&[
+        0, 1, 3, 0, 3, 2,
+        2, 3, 5, 2, 5, 4,
+    ]);
+    painter.add(mesh);
+
+    paint_radial_glow(
+        painter,
+        Pos2::new(rect.min.x + 180.0, rect.min.y + 170.0),
+        340.0,
+        primary.gamma_multiply(alpha * 0.24),
+    );
+    paint_radial_glow(
+        painter,
+        Pos2::new(rect.min.x + rect.width() * 0.45, rect.min.y + 150.0),
+        400.0,
+        secondary.gamma_multiply(alpha * 0.15),
+    );
 }
 
 fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {

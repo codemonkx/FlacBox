@@ -190,6 +190,20 @@ impl CoverTextureCache {
         self.palettes.get(path).copied()
     }
 
+    pub fn album_palette(
+        &self,
+        cover_file: Option<&str>,
+        first_track_path: &str,
+    ) -> Option<(Color32, Color32)> {
+        if let Some(cf) = cover_file.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(p) = self.palettes.get(cf) {
+                return Some(*p);
+            }
+        }
+        let track_key = format!("track:{first_track_path}");
+        self.palettes.get(&track_key).copied()
+    }
+
     pub fn get_or_request(
         &mut self,
         ctx: &egui::Context,
@@ -466,6 +480,47 @@ pub fn paint_art_variant_alpha(
             painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x0C, 0x4A, 0x6E)));
             painter.circle_filled(p(0.50, 0.50), w * 0.26, c(Color32::from_rgb(0x38, 0xBD, 0xF8)));
         }
+    }
+}
+
+pub fn paint_radial_glow(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
+    let mut mesh = Mesh::default();
+    let center_idx = 0u32;
+    mesh.vertices.push(Vertex {
+        pos: center,
+        uv: Pos2::ZERO,
+        color,
+    });
+    const SEGMENTS: usize = 32;
+    for i in 0..SEGMENTS {
+        let a = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
+        mesh.vertices.push(Vertex {
+            pos: Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin()),
+            uv: Pos2::ZERO,
+            color: Color32::TRANSPARENT,
+        });
+    }
+    for i in 0..SEGMENTS as u32 {
+        let a = 1 + i;
+        let b = 1 + ((i + 1) % SEGMENTS as u32);
+        mesh.indices.extend_from_slice(&[center_idx, a, b]);
+    }
+    painter.add(mesh);
+}
+
+pub fn ambient_fallback_palette(art: &str) -> (Color32, Color32) {
+    match art {
+        "sunset" => (Color32::from_rgb(0xFF, 0x2D, 0x55), Color32::from_rgb(0x5E, 0x5C, 0xE6)),
+        "blonde" => (Color32::from_rgb(0x34, 0xD3, 0x99), Color32::from_rgb(0x16, 0x3D, 0x34)),
+        "currents" => (Color32::from_rgb(0xBF, 0x5A, 0xF2), Color32::from_rgb(0x5E, 0x5C, 0xE6)),
+        "after-hours" => (Color32::from_rgb(0xFA, 0x24, 0x3C), Color32::from_rgb(0xFB, 0xBF, 0x24)),
+        "orange" => (Color32::from_rgb(0xF9, 0x73, 0x16), Color32::from_rgb(0xEA, 0x58, 0x0C)),
+        "spaces" => (Color32::from_rgb(0x1D, 0x4E, 0xD8), Color32::from_rgb(0x2D, 0xD4, 0xBF)),
+        "violet" => (Color32::from_rgb(0xA8, 0x55, 0xF7), Color32::from_rgb(0x6B, 0x21, 0xA8)),
+        "gold" => (Color32::from_rgb(0xF5, 0x9E, 0x0B), Color32::from_rgb(0xB4, 0x53, 0x09)),
+        "mint" => (Color32::from_rgb(0x6E, 0xE7, 0xB7), Color32::from_rgb(0x05, 0x96, 0x69)),
+        "ember" => (Color32::from_rgb(0xEF, 0x44, 0x44), Color32::from_rgb(0x99, 0x1B, 0x1B)),
+        _ => (Color32::from_rgb(0x38, 0xBD, 0xF8), Color32::from_rgb(0x02, 0x84, 0xC7)),
     }
 }
 

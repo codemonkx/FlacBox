@@ -581,6 +581,16 @@ impl FlacBoxApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1)) {
+            if self.lyrics_open {
+                self.set_lyrics_open(false);
+            } else if self.up_next_open {
+                self.up_next_open = false;
+            } else if self.album_detail_open {
+                self.close_album_detail();
+            }
+        }
+
         let typing_in_input = ctx.wants_keyboard_input();
         let focus_search = ctx.input(|i| {
             (i.modifiers.ctrl && i.key_pressed(Key::F))

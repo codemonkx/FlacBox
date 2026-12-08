@@ -5,7 +5,7 @@ use crate::bitperfect::OutputMode;
 
 use super::ViewAction;
 
-const CARD_BG: Color32 = Color32::from_rgb(28, 28, 33);
+const CARD_BG: Color32 = Color32::from_rgb(31, 31, 36);
 const PILL_SURFACE: Color32 = Color32::from_rgb(0x24, 0x24, 0x2A);
 const BTN_SURFACE: Color32 = Color32::from_rgb(0x26, 0x26, 0x2C);
 const BTN_SURFACE_HOVER: Color32 = Color32::from_rgb(0x31, 0x31, 0x39);
@@ -13,8 +13,8 @@ const TOGGLE_CRIMSON: Color32 = Color32::from_rgb(0xFA, 0x2D, 0x48);
 const TOGGLE_OFF_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x3D);
 const STATUS_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
 const DESTRUCTIVE_RED: Color32 = Color32::from_rgb(0xFF, 0x69, 0x61);
-const TOP_ROW_H: f32 = 56.0;
-const SHORTCUT_ROW_H: f32 = 46.0;
+const TOP_ROW_H: f32 = 54.0;
+const SHORTCUT_ROW_H: f32 = 44.0;
 
 #[derive(Clone, Copy)]
 enum HeaderIcon {
@@ -32,9 +32,6 @@ enum BtnIcon {
 
 fn sub_text() -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, 115)
-}
-fn hairline_col() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 13)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -153,8 +150,6 @@ pub fn render_settings_view(
                         );
                     });
 
-                    inset_divider(ui);
-
                     // Row 2: Output Device
                     bento_row(ui, TOP_ROW_H, |ui| {
                         row_title_sub(
@@ -196,8 +191,6 @@ pub fn render_settings_view(
                         );
                     });
 
-                    inset_divider(ui);
-
                     // Row 3: Bit-Perfect Exclusive Mode
                     bento_row(ui, TOP_ROW_H, |ui| {
                         row_title_sub(
@@ -223,8 +216,6 @@ pub fn render_settings_view(
                             },
                         );
                     });
-
-                    inset_divider(ui);
 
                     // Row 4: ReplayGain Normalization (dimmed alpha = 0.42 with Bypassed pill when Bit-Perfect ON)
                     let rg_label = if bit_perfect {
@@ -294,8 +285,6 @@ pub fn render_settings_view(
                         );
                     });
 
-                    inset_divider(ui);
-
                     // Row 5: Active Hardware Stream
                     let khz = snap.sample_rate.unwrap_or(44_100) as f32 / 1000.0;
                     let bd = snap.bit_depth.unwrap_or(16);
@@ -356,8 +345,6 @@ pub fn render_settings_view(
                         );
                     });
 
-                    inset_divider(ui);
-
                     // Row 2: Watched Directory
                     bento_row(ui, TOP_ROW_H, |ui| {
                         if let Some(first) = watched_folders.first() {
@@ -386,8 +373,6 @@ pub fn render_settings_view(
                         }
                     });
 
-                    inset_divider(ui);
-
                     // Row 3: Supported Audio Codecs (6 individual mini pill badges)
                     bento_row(ui, TOP_ROW_H, |ui| {
                         row_title_sub(
@@ -407,8 +392,6 @@ pub fn render_settings_view(
                         );
                     });
 
-                    inset_divider(ui);
-
                     // Row 4: Library Index
                     bento_row(ui, TOP_ROW_H, |ui| {
                         row_title_sub(
@@ -426,8 +409,6 @@ pub fn render_settings_view(
                             },
                         );
                     });
-
-                    inset_divider(ui);
 
                     // Row 5: Database & Artwork Cache
                     bento_row(ui, TOP_ROW_H, |ui| {
@@ -478,9 +459,9 @@ pub fn render_settings_view(
                 ];
                 let inner_w = ui.available_width();
                 let gutter = 24.0_f32;
-                let cell_w = ((inner_w - gutter * 2.0 - 2.0) / 3.0).max(160.0);
+                let cell_w = ((inner_w - gutter * 2.0) / 3.0).max(160.0);
 
-                for (r_idx, row) in rows.into_iter().enumerate() {
+                for row in rows {
                     ui.allocate_ui_with_layout(
                         egui::vec2(inner_w, SHORTCUT_ROW_H),
                         egui::Layout::left_to_right(egui::Align::Center),
@@ -489,26 +470,11 @@ pub fn render_settings_view(
                             for (c_idx, (key, desc)) in row.into_iter().enumerate() {
                                 shortcut_cell(ui, cell_w, key, desc);
                                 if c_idx < 2 {
-                                    ui.add_space(gutter * 0.5);
-                                    let (vdiv, _) = ui.allocate_exact_size(
-                                        egui::vec2(1.0, SHORTCUT_ROW_H),
-                                        Sense::hover(),
-                                    );
-                                    ui.painter().line_segment(
-                                        [
-                                            Pos2::new(vdiv.center().x, vdiv.min.y + 8.0),
-                                            Pos2::new(vdiv.center().x, vdiv.max.y - 8.0),
-                                        ],
-                                        Stroke::new(1.0_f32, hairline_col()),
-                                    );
-                                    ui.add_space(gutter * 0.5);
+                                    ui.add_space(gutter);
                                 }
                             }
                         },
                     );
-                    if r_idx == 0 {
-                        inset_divider(ui);
-                    }
                 }
             });
 
@@ -533,10 +499,7 @@ fn bento_card(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui
         ui.set_width(width);
         Frame::new()
             .fill(CARD_BG)
-            .stroke(Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-            ))
+            .stroke(Stroke::NONE)
             .corner_radius(CornerRadius::same(16))
             .inner_margin(Margin::same(20))
             .show(ui, |ui| {
@@ -568,8 +531,7 @@ fn inside_card_header(ui: &mut egui::Ui, icon: HeaderIcon, title: &str, subtitle
             );
         });
     });
-    ui.add_space(12.0);
-    inset_divider(ui);
+    ui.add_space(16.0);
 }
 
 fn paint_header_icon(painter: &egui::Painter, c: Pos2, icon: HeaderIcon) {
@@ -631,6 +593,15 @@ fn paint_header_icon(painter: &egui::Painter, c: Pos2, icon: HeaderIcon) {
 
 fn bento_row(ui: &mut egui::Ui, height: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
     let w = ui.available_width();
+    let top_left = ui.next_widget_position();
+    let row_rect = Rect::from_min_size(top_left, egui::vec2(w, height));
+    if ui.rect_contains_pointer(row_rect) {
+        ui.painter().rect_filled(
+            row_rect.expand2(egui::vec2(8.0, 0.0)),
+            CornerRadius::same(8),
+            Color32::from_white_alpha(8),
+        );
+    }
     ui.allocate_ui_with_layout(
         egui::vec2(w, height),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -638,18 +609,6 @@ fn bento_row(ui: &mut egui::Ui, height: f32, add_contents: impl FnOnce(&mut egui
             ui.set_width(w);
             add_contents(ui);
         },
-    );
-}
-
-fn inset_divider(ui: &mut egui::Ui) {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
-    ui.painter().line_segment(
-        [
-            Pos2::new(rect.min.x, rect.center().y),
-            Pos2::new(rect.max.x, rect.center().y),
-        ],
-        Stroke::new(1.0_f32, hairline_col()),
     );
 }
 

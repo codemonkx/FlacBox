@@ -20,6 +20,7 @@ use crate::{
         save_session, save_state, scan_paths, AlbumInfo, ArtistInfo, PersistedState, ScannedTrack,
         SessionState,
     },
+    library_watcher::{LibraryWatcher, SyncBatch},
 };
 
 use super::{
@@ -114,6 +115,9 @@ pub struct FlacBoxApp {
     pending_open_files: Vec<String>,
     last_prepared_pair: Option<(String, String)>,
     persisted: PersistedState,
+    watcher: LibraryWatcher,
+    sync_rx: mpsc::Receiver<SyncBatch>,
+    sync_toast: Option<(String, std::time::Instant)>,
     ipc_rx: mpsc::Receiver<IpcCmd>,
     bg_tx: mpsc::Sender<BgEvent>,
     bg_rx: mpsc::Receiver<BgEvent>,
@@ -172,6 +176,8 @@ impl FlacBoxApp {
         initial_files: Vec<String>,
     ) -> Self {
         let (bg_tx, bg_rx) = mpsc::channel();
+        let (sync_tx, sync_rx) = mpsc::channel();
+        let watcher = LibraryWatcher::start(cc.egui_ctx.clone(), sync_tx);
         let startup_tx = bg_tx.clone();
         let ctx = cc.egui_ctx.clone();
 
@@ -259,6 +265,9 @@ impl FlacBoxApp {
             pending_open_files: initial_files,
             last_prepared_pair: None,
             persisted: PersistedState::default(),
+            watcher,
+            sync_rx,
+            sync_toast: None,
             ipc_rx,
             bg_tx,
             bg_rx,
@@ -594,11 +603,16 @@ impl FlacBoxApp {
             return;
         }
         if folder {
+            let mut added_folder = false;
             for p in &paths {
                 let s = p.to_string_lossy().to_string();
                 if !self.watched_folders.contains(&s) {
                     self.watched_folders.push(s);
+                    added_folder = true;
                 }
+            }
+            if added_folder {
+                self.watcher.set_folders(&self.watched_folders);
             }
         }
         self.importing = true;
@@ -700,6 +714,7 @@ impl FlacBoxApp {
                 } => {
                     self.tracks = tracks;
                     self.watched_folders = watched_folders;
+                    self.watcher.set_folders(&self.watched_folders);
                     self.devices = devices;
                     self.library_loaded = true;
                     self.rebuild_indexes();
@@ -797,6 +812,32 @@ impl FlacBoxApp {
                         });
                     }
                 }
+            }
+        }
+        while let Ok(batch) = self.sync_rx.try_recv() {
+            let mut added = 0usize;
+            let mut removed = 0usize;
+            if !batch.removed_paths.is_empty() {
+                let before = self.tracks.len();
+                self.tracks
+                    .retain(|t| !batch.removed_paths.contains(&t.path));
+                removed = before.saturating_sub(self.tracks.len());
+            }
+            for nt in batch.new_tracks {
+                if !self.tracks.iter().any(|t| t.path == nt.path) {
+                    self.tracks.insert(0, nt);
+                    added += 1;
+                }
+            }
+            if added > 0 || removed > 0 {
+                self.rebuild_indexes();
+                let msg = match (added, removed) {
+                    (a, 0) => format!("Library synced · +{a} track{}", if a == 1 { "" } else { "s" }),
+                    (0, r) => format!("Library synced · -{r} track{}", if r == 1 { "" } else { "s" }),
+                    (a, r) => format!("Library synced · +{a} / -{r} tracks"),
+                };
+                self.sync_toast = Some((msg, std::time::Instant::now()));
+                ctx.request_repaint();
             }
         }
     }
@@ -1487,6 +1528,57 @@ impl eframe::App for FlacBoxApp {
 
         // 6. Single Global Fixed Traffic-Light Overlay (anchored top-right at y = 26px across all views)
         let screen = ctx.screen_rect();
+        if let Some((msg, started)) = self.sync_toast.clone() {
+            let elapsed = started.elapsed().as_secs_f32();
+            if elapsed >= 3.0 {
+                self.sync_toast = None;
+            } else {
+                let alpha = if elapsed < 0.2 {
+                    (elapsed / 0.2).clamp(0.0, 1.0)
+                } else if elapsed > 2.55 {
+                    ((3.0 - elapsed) / 0.45).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                ctx.request_repaint_after(Duration::from_millis(16));
+                let toast_w = (msg.chars().count() as f32 * 6.5 + 34.0).clamp(160.0, 290.0);
+                let toast_h = 28.0_f32;
+                let toast_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(screen.max.x - 92.0 - toast_w, screen.min.y + 17.0),
+                    egui::vec2(toast_w, toast_h),
+                );
+                let painter = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::new("library_sync_toast"),
+                ));
+                painter.rect_filled(
+                    toast_rect,
+                    egui::CornerRadius::same(14),
+                    egui::Color32::from_rgba_unmultiplied(24, 24, 30, (236.0 * alpha).round() as u8),
+                );
+                painter.rect_stroke(
+                    toast_rect,
+                    egui::CornerRadius::same(14),
+                    Stroke::new(
+                        1.0_f32,
+                        egui::Color32::from_white_alpha((32.0 * alpha).round() as u8),
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                painter.circle_filled(
+                    egui::Pos2::new(toast_rect.min.x + 13.0, toast_rect.center().y),
+                    3.2,
+                    egui::Color32::from_rgba_unmultiplied(52, 211, 153, (255.0 * alpha).round() as u8),
+                );
+                painter.text(
+                    egui::Pos2::new(toast_rect.min.x + 23.0, toast_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    &msg,
+                    egui::FontId::proportional(11.5),
+                    egui::Color32::from_white_alpha((240.0 * alpha).round() as u8),
+                );
+            }
+        }
         let wc_area = egui::Area::new(egui::Id::new("global_window_controls"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::Pos2::new(screen.max.x - 74.0, screen.min.y + 20.0))
@@ -1753,6 +1845,7 @@ impl eframe::App for FlacBoxApp {
                 ViewAction::RemoveWatchedFolder(folder) => {
                     let _ = remove_watched_folder(&folder);
                     self.watched_folders.retain(|f| f != &folder);
+                    self.watcher.set_folders(&self.watched_folders);
                 }
                 ViewAction::RescanLibrary => self.trigger_rescan(ctx),
                 ViewAction::PruneMissingTracks => {

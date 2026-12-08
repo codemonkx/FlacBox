@@ -6,6 +6,7 @@ mod audio;
 mod bitperfect;
 mod desktop_media;
 mod library_store;
+mod library_watcher;
 mod ui;
 
 use std::path::PathBuf;

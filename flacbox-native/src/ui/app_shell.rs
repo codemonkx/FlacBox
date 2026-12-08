@@ -248,9 +248,16 @@ impl FlacBoxApp {
     fn tick_album_detail_transition(&mut self, ctx: &egui::Context) {
         let target = if self.album_detail_open { 1.0 } else { 0.0 };
         if let Some(start) = self.album_detail_start {
-            let duration = if target > 0.5 { 0.20 } else { 0.18 };
+            let opening = target > 0.5;
+            let duration = if opening { 0.32 } else { 0.26 };
             let raw = (start.elapsed().as_secs_f32() / duration).clamp(0.0, 1.0);
-            let ease = 1.0 - (1.0 - raw).powi(3);
+            let ease = if opening {
+                1.0 - (1.0 - raw).powi(4)
+            } else if raw < 0.5 {
+                4.0 * raw * raw * raw
+            } else {
+                1.0 - (-2.0 * raw + 2.0).powi(3) / 2.0
+            };
             self.album_detail_t =
                 self.album_detail_from + (target - self.album_detail_from) * ease;
             if raw < 1.0 {
@@ -258,15 +265,18 @@ impl FlacBoxApp {
             } else {
                 self.album_detail_t = target;
                 self.album_detail_start = None;
-                if !self.album_detail_open {
+                if !self.album_detail_open && self.album_detail_t <= 0.01 {
                     self.selected_album = None;
                 }
             }
         } else {
             self.album_detail_t = target;
-            if !self.album_detail_open {
+            if !self.album_detail_open && self.album_detail_t <= 0.01 {
                 self.selected_album = None;
             }
+        }
+        if self.album_detail_t > 0.0 && self.album_detail_t < 1.0 {
+            ctx.request_repaint();
         }
     }
 
@@ -710,7 +720,7 @@ impl eframe::App for FlacBoxApp {
                 } else {
                     let cur_path = self.current_path.as_deref();
                     let dialog_active = self.selected_album.is_some()
-                        && (self.album_detail_open || self.album_detail_t > 0.005);
+                        && (self.album_detail_open || self.album_detail_t > 0.01);
                     let panel_rect = ui.available_rect_before_wrap();
                     view_action = match self.active_view {
                         NavView::Recent => {

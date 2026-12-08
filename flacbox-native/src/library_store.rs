@@ -845,3 +845,64 @@ pub fn rebuild_artwork_cache() -> Result<Vec<ScannedTrack>, String> {
     Ok(load_library()?.tracks)
 }
 
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionState {
+    pub last_path: Option<String>,
+    #[serde(default)]
+    pub position_ms: u64,
+    #[serde(default)]
+    pub queue: Vec<String>,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default = "default_repeat_off")]
+    pub repeat: String,
+    #[serde(default = "default_volume_one")]
+    pub volume: f32,
+}
+
+fn default_repeat_off() -> String {
+    "off".to_string()
+}
+
+fn default_volume_one() -> f32 {
+    1.0
+}
+
+impl Default for SessionState {
+    fn default() -> Self {
+        Self {
+            last_path: None,
+            position_ms: 0,
+            queue: Vec::new(),
+            shuffle: false,
+            repeat: "off".to_string(),
+            volume: 1.0,
+        }
+    }
+}
+
+pub fn session_file_path() -> Result<PathBuf, String> {
+    let base = dirs::config_dir()
+        .or_else(dirs::data_local_dir)
+        .ok_or_else(|| "config directory unavailable".to_string())?;
+    let dir = base.join("flacbox");
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create config dir: {e}"))?;
+    Ok(dir.join("session.json"))
+}
+
+pub fn load_session() -> Option<SessionState> {
+    let path = session_file_path().ok()?;
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn save_session(session: &SessionState) -> Result<(), String> {
+    let path = session_file_path()?;
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(session).map_err(|e| e.to_string())?;
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+

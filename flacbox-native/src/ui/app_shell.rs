@@ -1,4 +1,10 @@
-use std::{path::PathBuf, sync::mpsc, thread, time::Duration};
+use std::{
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 use egui::{
     CursorIcon, Frame, Key, Margin, ResizeDirection, Stroke, ViewportCommand,
@@ -7,11 +13,12 @@ use egui::{
 use crate::{
     audio::AudioEngine,
     bitperfect::OutputMode,
-    desktop_media::{DesktopMedia, MediaCmd},
+    desktop_media::{DesktopMedia, MediaCmd, MediaState},
     library_store::{
-        build_albums, build_artists, incremental_sync, load_library,
+        build_albums, build_artists, incremental_sync, load_library, load_session,
         load_state, prune_missing_tracks, rebuild_artwork_cache, remove_watched_folder,
-        save_state, scan_paths, AlbumInfo, ArtistInfo, PersistedState, ScannedTrack,
+        save_session, save_state, scan_paths, AlbumInfo, ArtistInfo, PersistedState, ScannedTrack,
+        SessionState,
     },
 };
 
@@ -30,6 +37,11 @@ use super::{
         ViewAction,
     },
 };
+
+enum IpcCmd {
+    Raise,
+    OpenFile(String),
+}
 
 enum BgEvent {
     Loaded {
@@ -94,13 +106,67 @@ pub struct FlacBoxApp {
     use_album_gain: bool,
     importing: bool,
     was_focused: bool,
+    was_playing: bool,
+    library_loaded: bool,
+    pending_open_files: Vec<String>,
     persisted: PersistedState,
+    ipc_rx: mpsc::Receiver<IpcCmd>,
     bg_tx: mpsc::Sender<BgEvent>,
     bg_rx: mpsc::Receiver<BgEvent>,
 }
 
 impl FlacBoxApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, audio: AudioEngine) -> Self {
+    #[cfg(unix)]
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        audio: AudioEngine,
+        ipc_listener: Option<std::os::unix::net::UnixListener>,
+        initial_files: Vec<String>,
+    ) -> Self {
+        let (ipc_tx, ipc_rx) = mpsc::channel();
+        if let Some(listener) = ipc_listener {
+            let ipc_ctx = cc.egui_ctx.clone();
+            thread::Builder::new()
+                .name("flacbox-ipc".to_string())
+                .spawn(move || {
+                    for stream in listener.incoming().flatten() {
+                        let reader = BufReader::new(stream);
+                        for line in reader.lines().map_while(Result::ok) {
+                            let trimmed = line.trim();
+                            if trimmed == "RAISE" {
+                                let _ = ipc_tx.send(IpcCmd::Raise);
+                                ipc_ctx.request_repaint();
+                            } else if let Some(path) = trimmed.strip_prefix("OPEN:") {
+                                if !path.is_empty() {
+                                    let _ = ipc_tx.send(IpcCmd::OpenFile(path.to_string()));
+                                    ipc_ctx.request_repaint();
+                                }
+                            }
+                        }
+                    }
+                })
+                .ok();
+        }
+        Self::new_inner(cc, audio, ipc_rx, initial_files)
+    }
+
+    #[cfg(not(unix))]
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        audio: AudioEngine,
+        _ipc_listener: Option<()>,
+        initial_files: Vec<String>,
+    ) -> Self {
+        let (_ipc_tx, ipc_rx) = mpsc::channel();
+        Self::new_inner(cc, audio, ipc_rx, initial_files)
+    }
+
+    fn new_inner(
+        cc: &eframe::CreationContext<'_>,
+        audio: AudioEngine,
+        ipc_rx: mpsc::Receiver<IpcCmd>,
+        initial_files: Vec<String>,
+    ) -> Self {
         let (bg_tx, bg_rx) = mpsc::channel();
         let startup_tx = bg_tx.clone();
         let ctx = cc.egui_ctx.clone();
@@ -134,7 +200,7 @@ impl FlacBoxApp {
 
         Self {
             audio,
-            media: DesktopMedia::new(),
+            media: DesktopMedia::new(cc.egui_ctx.clone()),
             covers: CoverTextureCache::new(512),
             active_cover_path: None,
             active_cover_texture: None,
@@ -181,7 +247,11 @@ impl FlacBoxApp {
             use_album_gain: false,
             importing: false,
             was_focused: true,
+            was_playing: false,
+            library_loaded: false,
+            pending_open_files: initial_files,
             persisted: PersistedState::default(),
+            ipc_rx,
             bg_tx,
             bg_rx,
         }
@@ -221,14 +291,112 @@ impl FlacBoxApp {
     }
 
     fn sync_media_metadata(&mut self, playing: bool) {
-        let info = self
-            .current_track()
-            .map(|t| (t.title.clone(), t.artist.clone(), t.album.clone()));
-        if let Some((title, artist, album)) = info {
-            self.media
-                .update(Some(&title), Some(&artist), Some(&album), playing);
+        let snap = self.audio.snapshot();
+        let track = self.current_track().cloned();
+        let next = if let Some(t) = track {
+            MediaState {
+                title: Some(t.title),
+                artist: Some(t.artist),
+                album: Some(t.album),
+                duration_ms: snap.duration_ms.unwrap_or(t.duration_ms),
+                position_ms: snap.position_ms,
+                art_path: t.cover_file,
+                playing,
+                has_track: true,
+                volume: snap.volume,
+                shuffle: self.shuffle,
+                repeat: self.repeat.clone(),
+            }
+        } else if let Some(path) = self.current_path.as_deref() {
+            let fallback_title = std::path::Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("FlacBox")
+                .to_string();
+            MediaState {
+                title: Some(fallback_title),
+                artist: None,
+                album: None,
+                duration_ms: snap.duration_ms.unwrap_or(0),
+                position_ms: snap.position_ms,
+                art_path: None,
+                playing,
+                has_track: true,
+                volume: snap.volume,
+                shuffle: self.shuffle,
+                repeat: self.repeat.clone(),
+            }
         } else {
-            self.media.update(None, None, None, false);
+            MediaState {
+                volume: snap.volume,
+                shuffle: self.shuffle,
+                repeat: self.repeat.clone(),
+                ..Default::default()
+            }
+        };
+        self.media.update(next);
+    }
+
+    fn current_session_state(&self, position_ms: u64) -> SessionState {
+        let snap = self.audio.snapshot();
+        SessionState {
+            last_path: self.current_path.clone(),
+            position_ms,
+            queue: self.queue.clone(),
+            shuffle: self.shuffle,
+            repeat: self.repeat.clone(),
+            volume: snap.volume,
+        }
+    }
+
+    fn save_session_async(&self, position_ms: u64) {
+        let session = self.current_session_state(position_ms);
+        thread::spawn(move || {
+            let _ = save_session(&session);
+        });
+    }
+
+    fn open_external_file(&mut self, path: &str) {
+        if !self.tracks.iter().any(|t| t.path == path) {
+            let pb = PathBuf::from(path);
+            let tx = self.bg_tx.clone();
+            thread::Builder::new()
+                .name("flacbox-cli-scan".to_string())
+                .spawn(move || {
+                    if let Ok(scanned) = scan_paths(&[pb]) {
+                        if !scanned.is_empty() {
+                            let _ = tx.send(BgEvent::Imported(scanned));
+                        }
+                    }
+                })
+                .ok();
+        }
+        self.play_path(path, true);
+    }
+
+    fn poll_ipc(&mut self, ctx: &egui::Context) {
+        let mut raised = false;
+        let mut files = Vec::new();
+        while let Ok(cmd) = self.ipc_rx.try_recv() {
+            match cmd {
+                IpcCmd::Raise => raised = true,
+                IpcCmd::OpenFile(p) => files.push(p),
+            }
+        }
+        if self.library_loaded && !self.pending_open_files.is_empty() {
+            files.extend(std::mem::take(&mut self.pending_open_files));
+        }
+        if raised {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        if let Some(first) = files.first().cloned() {
+            for extra in files.into_iter().skip(1) {
+                if !self.queue.contains(&extra) {
+                    self.queue.push(extra);
+                }
+            }
+            self.open_external_file(&first);
         }
     }
 
@@ -506,6 +674,7 @@ impl FlacBoxApp {
                     self.tracks = tracks;
                     self.watched_folders = watched_folders;
                     self.devices = devices;
+                    self.library_loaded = true;
                     self.rebuild_indexes();
                     if let Some(vol) = state.volume {
                         let _ = self.audio.set_volume(vol);
@@ -523,14 +692,38 @@ impl FlacBoxApp {
                         self.selected_device = Some(dev.clone());
                         let _ = self.audio.set_device(Some(dev.clone()));
                     }
-                    if let Some(last) = state.last_path.as_deref() {
-                        if self.tracks.iter().any(|t| t.path == last) {
-                            self.current_path = Some(last.to_string());
-                            let _ = self.audio.open(last.to_string(), Some(0), false);
-                            self.sync_media_metadata(false);
+                    if let Some(session) = load_session() {
+                        self.shuffle = session.shuffle;
+                        self.repeat = session.repeat;
+                        let _ = self.audio.set_volume(session.volume.clamp(0.0, 1.0));
+                        self.queue = session
+                            .queue
+                            .into_iter()
+                            .filter(|p| std::path::Path::new(p).is_file())
+                            .collect();
+                        if self.pending_open_files.is_empty() {
+                            if let Some(last) = session.last_path.as_deref() {
+                                if std::path::Path::new(last).is_file() {
+                                    self.current_path = Some(last.to_string());
+                                    let _ = self.audio.open(
+                                        last.to_string(),
+                                        Some(session.position_ms),
+                                        false,
+                                    );
+                                    self.sync_media_metadata(false);
+                                }
+                            }
                         }
-                    } else if let Some(first) = self.tracks.first() {
-                        self.current_path = Some(first.path.clone());
+                    } else if self.pending_open_files.is_empty() {
+                        if let Some(last) = state.last_path.as_deref() {
+                            if self.tracks.iter().any(|t| t.path == last) {
+                                self.current_path = Some(last.to_string());
+                                let _ = self.audio.open(last.to_string(), Some(0), false);
+                                self.sync_media_metadata(false);
+                            }
+                        } else if let Some(first) = self.tracks.first() {
+                            self.current_path = Some(first.path.clone());
+                        }
                     }
                     self.persisted = state;
                 }
@@ -581,12 +774,56 @@ impl FlacBoxApp {
         }
     }
 
-    fn poll_media_keys(&mut self) {
-        for cmd in self.media.poll_commands() {
+    fn poll_media_keys(&mut self, ctx: &egui::Context) {
+        let cmds = self.media.poll_commands();
+        for cmd in cmds {
             match cmd {
-                MediaCmd::Play | MediaCmd::Pause | MediaCmd::Toggle => self.toggle_play_or_start(),
+                MediaCmd::Play => {
+                    let snap = self.audio.snapshot();
+                    if !snap.playing {
+                        self.toggle_play_or_start();
+                    }
+                }
+                MediaCmd::Pause => {
+                    let snap = self.audio.snapshot();
+                    if snap.playing {
+                        let _ = self.audio.pause();
+                        self.sync_media_metadata(false);
+                        self.save_session_async(snap.position_ms);
+                    }
+                }
+                MediaCmd::Toggle => self.toggle_play_or_start(),
+                MediaCmd::Stop => {
+                    let _ = self.audio.pause();
+                    let _ = self.audio.seek(0);
+                    self.sync_media_metadata(false);
+                    self.save_session_async(0);
+                }
                 MediaCmd::Next => self.play_next(),
                 MediaCmd::Prev => self.play_prev(),
+                MediaCmd::SeekOffsetUs(offset_us) => {
+                    let snap = self.audio.snapshot();
+                    let target_ms =
+                        (snap.position_ms as i64 + offset_us / 1000).max(0) as u64;
+                    let _ = self.audio.seek(target_ms);
+                    self.media.notify_seeked(target_ms);
+                }
+                MediaCmd::SetPositionUs(pos_us) => {
+                    let pos_ms = pos_us / 1000;
+                    let _ = self.audio.seek(pos_ms);
+                    self.media.notify_seeked(pos_ms);
+                }
+                MediaCmd::SetVolume(v) => {
+                    let _ = self.audio.set_volume(v);
+                    self.persisted.volume = Some(v);
+                }
+                MediaCmd::SetShuffle(s) => self.shuffle = s,
+                MediaCmd::SetRepeat(r) => self.repeat = r,
+                MediaCmd::OpenPath(p) => self.open_external_file(&p),
+                MediaCmd::Raise => {
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
             }
         }
     }
@@ -724,14 +961,20 @@ impl eframe::App for FlacBoxApp {
 
         self.covers.poll_uploads(ctx, !self.importing);
         self.poll_background(ctx);
+        self.poll_ipc(ctx);
         self.sync_active_cover(ctx);
-        self.poll_media_keys();
+        self.poll_media_keys(ctx);
         self.handle_shortcuts(ctx);
         self.tick_lyrics_transition(ctx);
         self.tick_album_detail_transition(ctx);
         self.handle_edge_resize(ctx, focus_stable);
 
         let snap = self.audio.snapshot();
+        if self.was_playing && !snap.playing {
+            self.save_session_async(snap.position_ms);
+        }
+        self.was_playing = snap.playing;
+        self.sync_media_metadata(snap.playing);
         if snap.ended {
             self.play_next();
         }
@@ -810,6 +1053,10 @@ impl eframe::App for FlacBoxApp {
                         None
                     };
                     let lock_scroll = self.album_detail_t > 0.001;
+                    let active_album = cur_path
+                        .and_then(|p| self.tracks.iter().find(|t| t.path == p))
+                        .map(|t| t.album.clone());
+                    let active_album_ref = active_album.as_deref();
                     let panel_rect = ui.available_rect_before_wrap();
                     view_action = match self.active_view {
                         NavView::Recent => {
@@ -826,6 +1073,8 @@ impl eframe::App for FlacBoxApp {
                                                 &self.tracks,
                                                 &self.albums,
                                                 cur_path,
+                                                active_album_ref,
+                                                snap.playing,
                                                 hidden_album,
                                                 &mut self.recently_added_scroll_y,
                                                 lock_scroll,
@@ -842,6 +1091,8 @@ impl eframe::App for FlacBoxApp {
                                     &self.tracks,
                                     &self.albums,
                                     cur_path,
+                                    active_album_ref,
+                                    snap.playing,
                                     None,
                                     &mut self.recently_added_scroll_y,
                                     lock_scroll,
@@ -861,6 +1112,8 @@ impl eframe::App for FlacBoxApp {
                                                 ui,
                                                 ctx,
                                                 &self.albums,
+                                                active_album_ref,
+                                                snap.playing,
                                                 hidden_album,
                                                 &mut self.albums_scroll_y,
                                                 lock_scroll,
@@ -875,6 +1128,8 @@ impl eframe::App for FlacBoxApp {
                                     ui,
                                     ctx,
                                     &self.albums,
+                                    active_album_ref,
+                                    snap.playing,
                                     None,
                                     &mut self.albums_scroll_y,
                                     lock_scroll,
@@ -896,6 +1151,8 @@ impl eframe::App for FlacBoxApp {
                                                 ui,
                                                 ctx,
                                                 &hires_albums,
+                                                active_album_ref,
+                                                snap.playing,
                                                 hidden_album,
                                                 &mut self.albums_scroll_y,
                                                 lock_scroll,
@@ -910,6 +1167,8 @@ impl eframe::App for FlacBoxApp {
                                     ui,
                                     ctx,
                                     &hires_albums,
+                                    active_album_ref,
+                                    snap.playing,
                                     None,
                                     &mut self.albums_scroll_y,
                                     lock_scroll,
@@ -941,6 +1200,7 @@ impl eframe::App for FlacBoxApp {
                             ctx,
                             &self.tracks,
                             cur_path,
+                            snap.playing,
                             &mut self.songs_scroll_y,
                             &mut self.covers,
                         ),
@@ -1289,6 +1549,13 @@ impl eframe::App for FlacBoxApp {
                         self.play_path(&track.path, true);
                     }
                 }
+                ViewAction::PlayNextTrack(path) => {
+                    self.queue.retain(|p| p != &path);
+                    self.queue.insert(0, path);
+                }
+                ViewAction::AddToQueueTrack(path) => {
+                    self.queue.push(path);
+                }
                 ViewAction::PlayAll { shuffle } => {
                     let all_paths: Vec<String> =
                         self.tracks.iter().map(|t| t.path.clone()).collect();
@@ -1310,6 +1577,30 @@ impl eframe::App for FlacBoxApp {
                         self.queue = album_tracks.into_iter().skip(1).collect();
                         self.play_path(&first, true);
                     }
+                }
+                ViewAction::PlayNextAlbum(album) => {
+                    let album_tracks: Vec<String> = self
+                        .tracks
+                        .iter()
+                        .filter(|t| t.album.trim().eq_ignore_ascii_case(album.trim()))
+                        .map(|t| t.path.clone())
+                        .collect();
+                    for path in album_tracks.into_iter().rev() {
+                        self.queue.insert(0, path);
+                    }
+                }
+                ViewAction::AddToQueueAlbum(album) => {
+                    let album_tracks: Vec<String> = self
+                        .tracks
+                        .iter()
+                        .filter(|t| t.album.trim().eq_ignore_ascii_case(album.trim()))
+                        .map(|t| t.path.clone())
+                        .collect();
+                    self.queue.extend(album_tracks);
+                }
+                ViewAction::GoToAlbum(album) => {
+                    self.active_view = NavView::Albums;
+                    self.open_album_detail(album, None);
                 }
                 ViewAction::OpenAlbum { album, origin_rect } => {
                     self.open_album_detail(album, origin_rect);
@@ -1375,6 +1666,16 @@ impl eframe::App for FlacBoxApp {
         let album_target = if self.album_detail_open { 1.0 } else { 0.0 };
         if (self.album_detail_t - album_target).abs() > 0.001 {
             ctx.request_repaint();
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let snap = self.audio.snapshot();
+        let session = self.current_session_state(snap.position_ms);
+        let _ = save_session(&session);
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(crate::ipc_socket_path());
         }
     }
 }

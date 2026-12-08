@@ -1353,6 +1353,7 @@ dependencies = [
  "tray-icon",
  "walkdir",
  "wasapi",
+ "zbus",
 ]
 
 [[package]]

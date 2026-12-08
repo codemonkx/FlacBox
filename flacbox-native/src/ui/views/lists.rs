@@ -7,7 +7,8 @@ use crate::ui::album_art::{
 use crate::ui::theme;
 
 use super::{
-    albums_grid::header_pill_btn, render_track_row, truncate_chars, ViewAction,
+    albums_grid::header_pill_btn, frosted_context_menu_item, paint_crimson_equalizer,
+    render_track_row, truncate_chars, ViewAction,
 };
 
 pub fn render_songs_view(
@@ -15,6 +16,7 @@ pub fn render_songs_view(
     ctx: &egui::Context,
     tracks: &[ScannedTrack],
     current_path: Option<&str>,
+    is_playing: bool,
     scroll_y: &mut f32,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
@@ -75,8 +77,17 @@ pub fn render_songs_view(
                             for (offset, track) in tracks[start..end].iter().enumerate() {
                                 let idx = start + offset;
                                 let is_active = current_path == Some(track.path.as_str());
-                                if render_song_card(ui, ctx, track, card_w, is_active, covers) {
-                                    action = Some(ViewAction::PlaySongAt(idx));
+                                if let Some(a) = render_song_card(
+                                    ui,
+                                    ctx,
+                                    track,
+                                    idx,
+                                    card_w,
+                                    is_active,
+                                    is_playing,
+                                    covers,
+                                ) {
+                                    action = Some(a);
                                 }
                             }
                         });
@@ -93,10 +104,12 @@ fn render_song_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     track: &ScannedTrack,
+    idx: usize,
     card_w: f32,
     is_active: bool,
+    is_playing: bool,
     covers: &mut CoverTextureCache,
-) -> bool {
+) -> Option<ViewAction> {
     let total_h = card_w + 42.0;
     let (card_rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, total_h), Sense::click());
     let art_rect = Rect::from_min_size(card_rect.min, egui::vec2(card_w, card_w));
@@ -155,6 +168,10 @@ fn render_song_card(
         Stroke::new(if is_active { 1.6_f32 } else { 1.0_f32 }, border_col),
         egui::StrokeKind::Inside,
     );
+
+    if is_active {
+        paint_crimson_equalizer(ui.painter(), ctx, scaled_art, 1.0, is_playing);
+    }
 
     let is_hires = track.bitrate.is_some_and(|b| b > 1500)
         || track.codec.to_lowercase().contains("dsd")
@@ -235,7 +252,34 @@ fn render_song_card(
         theme::INK_FAINT,
     );
 
-    resp.clicked() || resp.double_clicked()
+    let mut ctx_action = None;
+    resp.context_menu(|ui| {
+        ui.style_mut().visuals.window_fill = Color32::from_rgba_unmultiplied(24, 24, 30, 244);
+        ui.style_mut().visuals.window_stroke =
+            Stroke::new(1.0_f32, Color32::from_white_alpha(28));
+        ui.style_mut().visuals.window_corner_radius = egui::CornerRadius::same(12);
+        ui.set_min_width(164.0);
+        if frosted_context_menu_item(ui, "▶  Play Now") {
+            ctx_action = Some(ViewAction::PlaySongAt(idx));
+        }
+        if frosted_context_menu_item(ui, "⏭  Play Next") {
+            ctx_action = Some(ViewAction::PlayNextTrack(track.path.clone()));
+        }
+        if frosted_context_menu_item(ui, "➕  Add to Queue") {
+            ctx_action = Some(ViewAction::AddToQueueTrack(track.path.clone()));
+        }
+        if frosted_context_menu_item(ui, "💿  Go to Album") {
+            ctx_action = Some(ViewAction::GoToAlbum(track.album.clone()));
+        }
+    });
+
+    if ctx_action.is_some() {
+        ctx_action
+    } else if resp.clicked() || resp.double_clicked() {
+        Some(ViewAction::PlaySongAt(idx))
+    } else {
+        None
+    }
 }
 
 pub fn render_artists_view(

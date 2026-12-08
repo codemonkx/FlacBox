@@ -6,7 +6,10 @@ use crate::ui::album_art::{
 };
 use crate::ui::theme;
 
-use super::{render_track_row, truncate_chars, ViewAction};
+use super::{
+    frosted_context_menu_item, paint_crimson_equalizer, render_track_row, truncate_chars,
+    ViewAction,
+};
 
 pub fn render_recently_added(
     ui: &mut egui::Ui,
@@ -14,6 +17,8 @@ pub fn render_recently_added(
     tracks: &[ScannedTrack],
     albums: &[AlbumInfo],
     current_path: Option<&str>,
+    active_album: Option<&str>,
+    is_playing: bool,
     hidden_album: Option<&str>,
     scroll_y: &mut f32,
     lock_scroll: bool,
@@ -72,9 +77,15 @@ pub fn render_recently_added(
                     ui.add_space(12.0);
 
                     let recent_albums: Vec<&AlbumInfo> = albums.iter().take(20).collect();
-                    if let Some(a) =
-                        render_album_grid_slice(ui, ctx, &recent_albums, hidden_album, covers)
-                    {
+                    if let Some(a) = render_album_grid_slice(
+                        ui,
+                        ctx,
+                        &recent_albums,
+                        active_album,
+                        is_playing,
+                        hidden_album,
+                        covers,
+                    ) {
                         action = Some(a);
                     }
 
@@ -108,6 +119,8 @@ pub fn render_albums_view(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     albums: &[AlbumInfo],
+    active_album: Option<&str>,
+    is_playing: bool,
     hidden_album: Option<&str>,
     scroll_y: &mut f32,
     lock_scroll: bool,
@@ -162,6 +175,8 @@ pub fn render_albums_view(
                                     ctx,
                                     album,
                                     card_w,
+                                    active_album == Some(album.title.as_str()),
+                                    is_playing,
                                     hidden_album == Some(album.title.as_str()),
                                     covers,
                                 ) {
@@ -184,6 +199,8 @@ fn render_album_grid_slice(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     albums: &[&AlbumInfo],
+    active_album: Option<&str>,
+    is_playing: bool,
     hidden_album: Option<&str>,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
@@ -202,6 +219,8 @@ fn render_album_grid_slice(
                     ctx,
                     album,
                     card_w,
+                    active_album == Some(album.title.as_str()),
+                    is_playing,
                     hidden_album == Some(album.title.as_str()),
                     covers,
                 ) {
@@ -219,6 +238,8 @@ fn render_album_card(
     ctx: &egui::Context,
     album: &AlbumInfo,
     card_w: f32,
+    is_active: bool,
+    is_playing: bool,
     hide_cover: bool,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
@@ -274,13 +295,21 @@ fn render_album_card(
         }
 
         // Subtle cover border that brightens on hover (rgba(255, 255, 255, 0.12))
-        let border_a = ((10.0 + 21.0 * hover_t) * alpha).round() as u8;
+        let border_col = if is_active {
+            theme::ACCENT_BRIGHT.gamma_multiply(alpha)
+        } else {
+            Color32::from_white_alpha(((10.0 + 21.0 * hover_t) * alpha).round() as u8)
+        };
         ui.painter().rect_stroke(
             scaled_art,
             theme::RADIUS_CARD,
-            Stroke::new(1.0_f32, Color32::from_white_alpha(border_a)),
+            Stroke::new(if is_active { 1.6_f32 } else { 1.0_f32 }, border_col),
             egui::StrokeKind::Inside,
         );
+
+        if is_active {
+            paint_crimson_equalizer(ui.painter(), ctx, scaled_art, alpha, is_playing);
+        }
 
         // Subtle HI-RES badge in top-right corner for high-res albums
         if album.is_hires {
@@ -365,7 +394,30 @@ fn render_album_card(
         c(theme::INK_FAINT),
     );
 
-    if play_clicked {
+    let mut ctx_action = None;
+    resp.context_menu(|ui| {
+        ui.style_mut().visuals.window_fill = Color32::from_rgba_unmultiplied(24, 24, 30, 244);
+        ui.style_mut().visuals.window_stroke =
+            Stroke::new(1.0_f32, Color32::from_white_alpha(28));
+        ui.style_mut().visuals.window_corner_radius = egui::CornerRadius::same(12);
+        ui.set_min_width(164.0);
+        if frosted_context_menu_item(ui, "▶  Play Now") {
+            ctx_action = Some(ViewAction::PlayAlbum {
+                album: album.title.clone(),
+                shuffle: false,
+            });
+        }
+        if frosted_context_menu_item(ui, "⏭  Play Next") {
+            ctx_action = Some(ViewAction::PlayNextAlbum(album.title.clone()));
+        }
+        if frosted_context_menu_item(ui, "➕  Add to Queue") {
+            ctx_action = Some(ViewAction::AddToQueueAlbum(album.title.clone()));
+        }
+    });
+
+    if ctx_action.is_some() {
+        ctx_action
+    } else if play_clicked {
         Some(ViewAction::PlayAlbum {
             album: album.title.clone(),
             shuffle: false,

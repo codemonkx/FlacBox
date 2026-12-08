@@ -16,8 +16,13 @@ use crate::ui::theme;
 pub enum ViewAction {
     PlayTrack(String),
     PlaySongAt(usize),
+    PlayNextTrack(String),
+    AddToQueueTrack(String),
     PlayAll { shuffle: bool },
     PlayAlbum { album: String, shuffle: bool },
+    PlayNextAlbum(String),
+    AddToQueueAlbum(String),
+    GoToAlbum(String),
     OpenAlbum {
         album: String,
         origin_rect: Option<Rect>,
@@ -182,5 +187,86 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> String {
         out.push('…');
         out
     }
+}
+
+pub fn paint_crimson_equalizer(
+    painter: &egui::Painter,
+    ctx: &egui::Context,
+    scaled_art: Rect,
+    alpha: f32,
+    playing: bool,
+) {
+    let pill = Rect::from_min_size(
+        Pos2::new(scaled_art.min.x + 10.0, scaled_art.max.y - 30.0),
+        egui::vec2(24.0, 20.0),
+    );
+    painter.rect_filled(
+        pill,
+        CornerRadius::same(6),
+        Color32::from_rgba_unmultiplied(18, 18, 24, (214.0 * alpha).round() as u8),
+    );
+    painter.rect_stroke(
+        pill,
+        CornerRadius::same(6),
+        Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(250, 45, 72, (110.0 * alpha).round() as u8),
+        ),
+        egui::StrokeKind::Inside,
+    );
+
+    let time = if playing {
+        ctx.input(|i| i.time as f32)
+    } else {
+        0.0
+    };
+    let bar_w = 2.6_f32;
+    let gap = 2.4_f32;
+    let total_w = bar_w * 3.0 + gap * 2.0;
+    let start_x = pill.center().x - total_w * 0.5;
+    let bottom_y = pill.max.y - 4.5;
+    let max_h = 11.0_f32;
+    let crimson = Color32::from_rgba_unmultiplied(250, 45, 72, (255.0 * alpha).round() as u8);
+
+    for (idx, phase) in [0.0_f32, 2.1_f32, 4.2_f32].iter().enumerate() {
+        let norm = if playing {
+            0.30 + 0.70 * (0.5 + 0.5 * (time * 8.2 + phase).sin())
+        } else {
+            [0.45, 0.72, 0.38][idx]
+        };
+        let h = (max_h * norm).max(3.0);
+        let x = start_x + idx as f32 * (bar_w + gap);
+        let bar = Rect::from_min_max(Pos2::new(x, bottom_y - h), Pos2::new(x + bar_w, bottom_y));
+        painter.rect_filled(bar, CornerRadius::same(1), crimson);
+    }
+}
+
+pub fn frosted_context_menu_item(ui: &mut egui::Ui, label: &str) -> bool {
+    let w = ui.available_width().max(152.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(7),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+        );
+    }
+    ui.painter().text(
+        Pos2::new(rect.min.x + 10.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        if resp.hovered() {
+            Color32::WHITE
+        } else {
+            Color32::from_white_alpha(225)
+        },
+    );
+    let clicked = resp.clicked();
+    if clicked {
+        ui.close_menu();
+    }
+    clicked
 }
 

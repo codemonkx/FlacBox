@@ -61,7 +61,7 @@ pub fn render_track_row(
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(8),
-            Color32::from_white_alpha((13.0 * alpha).round() as u8),
+            Color32::from_white_alpha((20.0 * alpha).round() as u8),
         );
     }
 
@@ -135,7 +135,7 @@ pub fn render_track_row(
         egui::Align2::LEFT_CENTER,
         truncate_chars(&sub, ((text_w * 0.42) / 6.8) as usize),
         egui::FontId::proportional(theme::TEXT_META),
-        c(theme::INK_DIM),
+        Color32::from_white_alpha((148.0 * alpha).round() as u8),
     );
 
     // Codec badge + duration on the right
@@ -165,7 +165,7 @@ pub fn render_track_row(
         egui::Align2::RIGHT_CENTER,
         format_duration(track.duration_ms),
         egui::FontId::monospace(theme::TEXT_META),
-        c(theme::INK_FAINT),
+        Color32::from_white_alpha((148.0 * alpha).round() as u8),
     );
 
     resp.clicked()

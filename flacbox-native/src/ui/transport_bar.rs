@@ -39,7 +39,7 @@ pub fn render_transport_bar(
     let pill_fade = (1.0 - (lyrics_transition / 0.4).clamp(0.0, 1.0)).clamp(0.0, 1.0);
     let pill_y_off = 22.0 * (1.0 - pill_fade);
 
-    let pill_w = (content_rect.width() - 48.0).clamp(480.0, 620.0);
+    let pill_w = (content_rect.width() - 48.0).clamp(480.0, 680.0);
     let pill_h = 54.0_f32;
     let sidebar_w = content_rect.min.x;
 
@@ -110,7 +110,7 @@ pub fn render_transport_bar(
             let inner = pill_rect.shrink2(egui::vec2(14.0, 6.0));
             let left_w = 138.0_f32;
             let right_w = 152.0_f32;
-            let center_w = (inner.width() - left_w - right_w - 20.0).clamp(160.0, 240.0);
+            let center_w = (inner.width() - left_w - right_w - 20.0).clamp(160.0, 340.0);
 
             let left_rect = Rect::from_min_size(inner.min, egui::vec2(left_w, inner.height()));
             let center_rect = Rect::from_min_size(
@@ -398,14 +398,29 @@ fn pill_bottom_seekbar(
     ui.painter()
         .rect_filled(track_rect, r, Color32::from_white_alpha(51)); // 0.20
 
+    if hovered {
+        if let Some(Pos2 { x, .. }) = resp.hover_pos() {
+            let hover_frac = ((x - track_rect.min.x) / track_rect.width().max(1.0)).clamp(0.0, 1.0);
+            let pw = (track_rect.width() * hover_frac).max(bar_h).min(track_rect.width());
+            let preview_rect = Rect::from_min_size(track_rect.min, egui::vec2(pw, bar_h));
+            ui.painter().rect_filled(
+                preview_rect,
+                r,
+                Color32::from_white_alpha((72.0 * anim_t).round() as u8),
+            );
+            let knob_x = track_rect.min.x + track_rect.width() * hover_frac;
+            ui.painter().circle_filled(
+                Pos2::new(knob_x, track_rect.center().y),
+                (4.0 * anim_t).max(1.5),
+                Color32::from_white_alpha((235.0 * anim_t).round() as u8),
+            );
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     if value > 0.002 {
         let fw = (track_rect.width() * value).max(bar_h).min(track_rect.width());
         let fill_rect = Rect::from_min_size(track_rect.min, egui::vec2(fw, bar_h));
         ui.painter().rect_filled(fill_rect, r, Color32::WHITE);
-    }
-
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if enabled && (resp.clicked() || resp.dragged()) {
         if let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {

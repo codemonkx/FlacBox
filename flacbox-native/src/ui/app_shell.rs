@@ -650,14 +650,14 @@ impl eframe::App for FlacBoxApp {
         let mut transport_action = None;
         let mut view_action = None;
 
-        // 1. Fixed 220px Left SidePanel (full height, #16161A, seamless top edge)
+        // 1. Fixed 220px Left SidePanel (full height, #141417, seamless top edge)
         egui::SidePanel::left("left_sidebar")
             .exact_width(220.0)
             .resizable(false)
             .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .fill(egui::Color32::from_rgb(0x16, 0x16, 0x1A))
+                    .fill(egui::Color32::from_rgb(0x14, 0x14, 0x17))
                     .stroke(Stroke::NONE)
                     .inner_margin(Margin::symmetric(14, 14)),
             )
@@ -670,7 +670,7 @@ impl eframe::App for FlacBoxApp {
                         egui::Pos2::new(sr.max.x + 14.0, 0.0),
                         egui::Pos2::new(sr.max.x + 14.0, ctx.screen_rect().max.y),
                     ],
-                    Stroke::new(1.0_f32, egui::Color32::from_white_alpha(15)),
+                    Stroke::new(1.0_f32, egui::Color32::from_white_alpha(13)),
                 );
             });
 

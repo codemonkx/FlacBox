@@ -104,13 +104,13 @@ pub fn render_sidebar(
 
     ui.add_space(16.0);
     section_label(ui, "LIBRARY");
-    for (label, view) in [
-        ("Recently Added", NavView::Recent),
-        ("Albums", NavView::Albums),
-        ("Artists", NavView::Artists),
-        ("Songs", NavView::Songs),
+    for (label, icon, view) in [
+        ("Recently Added", "◷", NavView::Recent),
+        ("Albums", "⊞", NavView::Albums),
+        ("Artists", "♪", NavView::Artists),
+        ("Songs", "≡", NavView::Songs),
     ] {
-        if nav_item(ui, label, active_view == view) {
+        if nav_item(ui, label, icon, active_view == view) {
             action = Some(SidebarAction::Navigate(view));
         }
     }
@@ -136,11 +136,11 @@ fn section_label(ui: &mut egui::Ui, title: &str) {
     ui.add_space(4.0);
 }
 
-fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
+fn nav_item(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
     let fill = if selected {
-        theme::ACCENT_BRIGHT.gamma_multiply(0.18)
+        egui::Color32::from_rgba_unmultiplied(250, 45, 72, 41)
     } else if resp.hovered() {
         theme::GLASS
     } else {
@@ -150,21 +150,45 @@ fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(8), fill);
     }
+    let icon_col = if selected {
+        egui::Color32::from_rgb(0xFA, 0x2D, 0x48)
+    } else {
+        theme::INK_DIM
+    };
+    ui.painter().text(
+        egui::Pos2::new(rect.min.x + 18.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(13.0),
+        icon_col,
+    );
+    let text_col = if selected {
+        egui::Color32::WHITE
+    } else {
+        theme::INK_DIM
+    };
+    let text_pos = egui::Pos2::new(rect.min.x + 33.0, rect.center().y);
     if selected {
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0_f32, theme::ACCENT_BRIGHT.gamma_multiply(0.35)),
-            egui::StrokeKind::Middle,
+        let galley = ui.painter().layout_no_wrap(
+            label.to_string(),
+            egui::FontId::proportional(theme::TEXT_NAV),
+            text_col,
+        );
+        let pos = egui::Pos2::new(text_pos.x, text_pos.y - galley.size().y * 0.5);
+        ui.painter().galley(pos, galley.clone(), text_col);
+        ui.painter().galley(pos + egui::vec2(0.35, 0.0), galley, text_col);
+    } else {
+        ui.painter().text(
+            text_pos,
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(theme::TEXT_NAV),
+            text_col,
         );
     }
-    ui.painter().text(
-        egui::Pos2::new(rect.min.x + 12.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(theme::TEXT_NAV),
-        if selected { theme::INK } else { theme::INK_DIM },
-    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     resp.clicked()
 }
 
@@ -172,7 +196,7 @@ fn settings_nav_item(ui: &mut egui::Ui, selected: bool) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
     let fill = if selected {
-        theme::ACCENT_BRIGHT.gamma_multiply(0.18)
+        egui::Color32::from_rgba_unmultiplied(250, 45, 72, 41)
     } else if resp.hovered() {
         theme::GLASS
     } else {
@@ -182,16 +206,8 @@ fn settings_nav_item(ui: &mut egui::Ui, selected: bool) -> bool {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(8), fill);
     }
-    if selected {
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0_f32, theme::ACCENT_BRIGHT.gamma_multiply(0.35)),
-            egui::StrokeKind::Middle,
-        );
-    }
     let icon_col = if selected {
-        theme::INK
+        egui::Color32::from_rgb(0xFA, 0x2D, 0x48)
     } else {
         theme::INK_DIM
     };

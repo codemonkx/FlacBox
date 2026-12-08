@@ -55,7 +55,7 @@ pub fn render_settings_view(
 
     let avail_w = ui.available_width();
     let avail_h = ui.available_height();
-    let total_w = (avail_w - 96.0).clamp(640.0, 1360.0);
+    let total_w = (avail_w - 96.0).clamp(640.0, 1320.0);
     let side_pad = ((avail_w - total_w) * 0.5).max(48.0);
     let gap = 24.0_f32;
     let col_w = ((total_w - gap) * 0.5).floor();
@@ -243,10 +243,10 @@ pub fn render_settings_view(
                                 |ui| {
                                     if bit_perfect {
                                         ui.label(
-                                            RichText::new("Bypassed ⌄")
+                                            RichText::new("Bypassed")
                                                 .size(12.5)
                                                 .color(Color32::from_rgba_unmultiplied(
-                                                    255, 255, 255, 102,
+                                                    255, 255, 255, 97,
                                                 )),
                                         );
                                     } else {
@@ -654,7 +654,7 @@ fn row_title_sub(ui: &mut egui::Ui, title: &str, subtitle: &str, dimmed: bool) {
             RichText::new(title)
                 .size(13.0)
                 .color(if dimmed {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 102)
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 97)
                 } else {
                     Color32::from_rgba_unmultiplied(255, 255, 255, 235)
                 }),
@@ -664,7 +664,7 @@ fn row_title_sub(ui: &mut egui::Ui, title: &str, subtitle: &str, dimmed: bool) {
                 RichText::new(subtitle)
                     .size(11.5)
                     .color(if dimmed {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 102)
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 97)
                     } else {
                         sub_text()
                     }),
@@ -758,9 +758,9 @@ fn flat_pill_btn(ui: &mut egui::Ui, label: &str) -> bool {
         rect,
         CornerRadius::same(8),
         if resp.hovered() {
-            pill_bg_hover()
+            Color32::from_rgb(0x3A, 0x3A, 0x42)
         } else {
-            pill_bg()
+            Color32::from_rgb(0x2C, 0x2C, 0x32)
         },
     );
     ui.painter().text(
@@ -836,7 +836,7 @@ fn shortcut_cell(ui: &mut egui::Ui, width: f32, key: &str, desc: &str) {
                 let galley = ui
                     .painter()
                     .layout_no_wrap(key.to_string(), font.clone(), Color32::WHITE);
-                let badge_w = (galley.size().x + 16.0).max(46.0);
+                let badge_w = 46.0_f32;
                 let (badge_rect, _) =
                     ui.allocate_exact_size(egui::vec2(badge_w, 22.0), Sense::hover());
                 ui.painter().rect_filled(

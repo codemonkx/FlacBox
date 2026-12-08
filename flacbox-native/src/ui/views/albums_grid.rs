@@ -22,7 +22,7 @@ pub fn render_recently_added(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             Frame::new()
-                .inner_margin(Margin::symmetric(28, 24))
+                .inner_margin(Margin::symmetric(32, 24))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -101,8 +101,8 @@ pub fn render_albums_view(
 
     Frame::new()
         .inner_margin(Margin {
-            left: 28,
-            right: 28,
+            left: 32,
+            right: 32,
             top: 24,
             bottom: 0,
         })
@@ -124,9 +124,9 @@ pub fn render_albums_view(
             ui.add_space(16.0);
 
             let avail_w = ui.available_width().max(240.0);
-            let gap = 14.0;
-            let cols = ((avail_w + gap) / (156.0 + gap)).floor().clamp(3.0, 10.0) as usize;
-            let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(76.0);
+            let gap = 22.0;
+            let cols = ((avail_w + gap) / (195.0 + gap)).floor().clamp(2.0, 8.0) as usize;
+            let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
             let row_h = card_w + 42.0 + gap;
             let num_rows = albums.len().div_ceil(cols);
 
@@ -164,9 +164,9 @@ fn render_album_grid_slice(
 ) -> Option<ViewAction> {
     let mut action = None;
     let avail_w = ui.available_width().max(240.0);
-    let gap = 14.0;
-    let cols = ((avail_w + gap) / (156.0 + gap)).floor().clamp(3.0, 10.0) as usize;
-    let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(76.0);
+    let gap = 22.0;
+    let cols = ((avail_w + gap) / (195.0 + gap)).floor().clamp(2.0, 8.0) as usize;
+    let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
 
     for chunk in albums.chunks(cols) {
         ui.horizontal(|ui| {
@@ -193,18 +193,23 @@ fn render_album_card(
     let (card_rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, total_h), Sense::click());
     let art_rect = Rect::from_min_size(card_rect.min, egui::vec2(card_w, card_w));
     let hovered = resp.hovered();
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("album_hover"), hovered, 0.16);
+    let scale = 1.0 + 0.025 * hover_t;
+    let scaled_art = Rect::from_center_size(art_rect.center(), art_rect.size() * scale);
     let alpha = ui.opacity();
     let c = |color: Color32| color.gamma_multiply(alpha);
 
     // Soft ambient shadow on hover
-    if hovered {
+    if hover_t > 0.01 {
         for (expand, y_off, shadow_alpha) in
             [(6.0_f32, 6.0_f32, 0.24_f32), (2.0_f32, 3.0_f32, 0.20_f32)]
         {
             ui.painter().rect_filled(
-                art_rect.expand(expand).translate(egui::vec2(0.0, y_off)),
+                scaled_art.expand(expand).translate(egui::vec2(0.0, y_off)),
                 theme::RADIUS_CARD + 3.0,
-                Color32::from_black_alpha((shadow_alpha * alpha * 255.0).round() as u8),
+                Color32::from_black_alpha((shadow_alpha * hover_t * alpha * 255.0).round() as u8),
             );
         }
     }
@@ -213,7 +218,7 @@ fn render_album_card(
         if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
             paint_rounded_image(
                 ui.painter(),
-                art_rect,
+                scaled_art,
                 tex,
                 theme::RADIUS_CARD,
                 Color32::from_white_alpha((255.0 * alpha).round() as u8),
@@ -221,7 +226,7 @@ fn render_album_card(
         } else {
             paint_art_variant_alpha(
                 ui.painter(),
-                art_rect,
+                scaled_art,
                 ArtVariant::from_str(&album.art),
                 theme::RADIUS_CARD,
                 alpha,
@@ -230,17 +235,26 @@ fn render_album_card(
     } else {
         paint_art_variant_alpha(
             ui.painter(),
-            art_rect,
+            scaled_art,
             ArtVariant::from_str(&album.art),
             theme::RADIUS_CARD,
             alpha,
         );
     }
 
+    // Subtle cover border that brightens on hover (rgba(255, 255, 255, 0.12))
+    let border_a = ((10.0 + 21.0 * hover_t) * alpha).round() as u8;
+    ui.painter().rect_stroke(
+        scaled_art,
+        theme::RADIUS_CARD,
+        Stroke::new(1.0_f32, Color32::from_white_alpha(border_a)),
+        egui::StrokeKind::Inside,
+    );
+
     // Subtle HI-RES badge in top-right corner for high-res albums
     if album.is_hires {
         let badge_rect = Rect::from_min_size(
-            Pos2::new(art_rect.max.x - 52.0, art_rect.min.y + 8.0),
+            Pos2::new(scaled_art.max.x - 52.0, scaled_art.min.y + 8.0),
             egui::vec2(44.0, 16.0),
         );
         ui.painter().rect_filled(
@@ -263,24 +277,25 @@ fn render_album_card(
         );
     }
 
-    // Hover bottom-left frosted circular Play overlay (36x36px)
+    // Hover bottom-right frosted circular Play overlay (36x36px)
     let mut play_clicked = false;
-    if hovered {
+    let play_center = Pos2::new(scaled_art.max.x - 26.0, scaled_art.max.y - 26.0);
+    if hover_t > 0.01 {
+        let ha = hover_t * alpha;
         ui.painter().rect_filled(
-            art_rect,
+            scaled_art,
             theme::RADIUS_CARD,
-            Color32::from_black_alpha((48.0 * alpha).round() as u8),
+            Color32::from_black_alpha((44.0 * ha).round() as u8),
         );
-        let play_center = Pos2::new(art_rect.min.x + 26.0, art_rect.max.y - 26.0);
         ui.painter().circle_filled(
             play_center,
             18.0,
-            c(Color32::from_rgba_unmultiplied(30, 30, 36, 210)),
+            Color32::from_rgba_unmultiplied(30, 30, 36, (214.0 * ha).round() as u8),
         );
         ui.painter().circle_stroke(
             play_center,
             18.0,
-            Stroke::new(1.0_f32, c(Color32::from_white_alpha(48))),
+            Stroke::new(1.0_f32, Color32::from_white_alpha((54.0 * ha).round() as u8)),
         );
         ui.painter().add(egui::Shape::convex_polygon(
             vec![
@@ -288,9 +303,12 @@ fn render_album_card(
                 Pos2::new(play_center.x + 7.0, play_center.y),
                 Pos2::new(play_center.x - 4.0, play_center.y + 6.5),
             ],
-            c(Color32::WHITE),
+            Color32::from_white_alpha((255.0 * ha).round() as u8),
             Stroke::NONE,
         ));
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if let Some(pos) = resp.interact_pointer_pos() {
             if resp.clicked() && pos.distance(play_center) <= 20.0 {
                 play_clicked = true;

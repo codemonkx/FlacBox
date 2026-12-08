@@ -46,7 +46,7 @@ pub fn render_track_row(
     covers: &mut CoverTextureCache,
 ) -> bool {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 46.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 44.0), Sense::click());
     let hovered = resp.hovered();
     let alpha = ui.opacity();
     let c = |color: Color32| color.gamma_multiply(alpha);
@@ -55,8 +55,11 @@ pub fn render_track_row(
         ui.painter()
             .rect_filled(rect, CornerRadius::same(8), c(theme::GLASS_STRONG));
     } else if hovered {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), c(theme::GLASS_SOFT));
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(8),
+            Color32::from_white_alpha((13.0 * alpha).round() as u8),
+        );
     }
 
     let mut x = rect.min.x + 12.0;
@@ -161,7 +164,7 @@ pub fn render_track_row(
         Pos2::new(rect.max.x - 14.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         format_duration(track.duration_ms),
-        egui::FontId::proportional(theme::TEXT_META),
+        egui::FontId::monospace(theme::TEXT_META),
         c(theme::INK_FAINT),
     );
 

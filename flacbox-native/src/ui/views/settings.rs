@@ -499,7 +499,10 @@ fn bento_card(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui
         ui.set_width(width);
         Frame::new()
             .fill(CARD_BG)
-            .stroke(Stroke::NONE)
+            .stroke(Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            ))
             .corner_radius(CornerRadius::same(16))
             .inner_margin(Margin::same(20))
             .show(ui, |ui| {
@@ -593,15 +596,6 @@ fn paint_header_icon(painter: &egui::Painter, c: Pos2, icon: HeaderIcon) {
 
 fn bento_row(ui: &mut egui::Ui, height: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
     let w = ui.available_width();
-    let top_left = ui.next_widget_position();
-    let row_rect = Rect::from_min_size(top_left, egui::vec2(w, height));
-    if ui.rect_contains_pointer(row_rect) {
-        ui.painter().rect_filled(
-            row_rect.expand2(egui::vec2(8.0, 0.0)),
-            CornerRadius::same(8),
-            Color32::from_white_alpha(8),
-        );
-    }
     ui.allocate_ui_with_layout(
         egui::vec2(w, height),
         egui::Layout::left_to_right(egui::Align::Center),

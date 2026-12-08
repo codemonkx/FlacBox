@@ -21,8 +21,9 @@ pub fn render_sidebar(
     active_view: NavView,
     search: &mut String,
     focus_search: bool,
-) -> Option<SidebarAction> {
+) -> (Option<SidebarAction>, bool) {
     let mut action = None;
+    let mut search_focused = false;
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -76,6 +77,7 @@ pub fn render_sidebar(
                 if focus_search {
                     search_resp.request_focus();
                 }
+                search_focused = search_resp.has_focus() || focus_search;
                 if search_resp.has_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Escape))
                 {
@@ -152,15 +154,15 @@ pub fn render_sidebar(
         }
     }
 
-    // Bottom-pinned Settings with subtle gear icon and 16px bottom margin
+    // Bottom-pinned Settings with subtle gear icon and 4px bottom margin
     ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-        ui.add_space(16.0);
+        ui.add_space(4.0);
         if settings_nav_item(ui, active_view == NavView::Settings) {
             action = Some(SidebarAction::Navigate(NavView::Settings));
         }
     });
 
-    action
+    (action, search_focused)
 }
 
 fn section_label(ui: &mut egui::Ui, title: &str) {

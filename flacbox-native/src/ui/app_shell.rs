@@ -82,6 +82,8 @@ pub struct FlacBoxApp {
     up_next_open: bool,
     search: String,
     focus_search_next: bool,
+    sidebar_hover_t: f32,
+    sidebar_search_focused: bool,
     shuffle: bool,
     repeat: String,
     autoplay: bool,
@@ -160,6 +162,8 @@ impl FlacBoxApp {
             up_next_open: false,
             search: String::new(),
             focus_search_next: false,
+            sidebar_hover_t: 0.0,
+            sidebar_search_focused: false,
             shuffle: false,
             repeat: "off".to_string(),
             autoplay: true,
@@ -598,6 +602,8 @@ impl FlacBoxApp {
         });
         if focus_search {
             self.focus_search_next = true;
+            self.sidebar_search_focused = true;
+            ctx.request_repaint();
             return;
         }
         if typing_in_input {
@@ -730,32 +736,26 @@ impl eframe::App for FlacBoxApp {
         let mut transport_action = None;
         let mut view_action = None;
 
-        // 1. Fixed 220px Left SidePanel (full height, #141417, seamless top edge)
-        egui::SidePanel::left("left_sidebar")
-            .exact_width(220.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(egui::Color32::from_rgb(0x14, 0x14, 0x17))
-                    .stroke(Stroke::NONE)
-                    .inner_margin(Margin::symmetric(14, 14)),
-            )
-            .show(ctx, |ui| {
-                let focus_req = std::mem::take(&mut self.focus_search_next);
-                sidebar_action =
-                    render_sidebar(ui, self.active_view, &mut self.search, focus_req);
-                let sr = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        egui::Pos2::new(sr.max.x + 14.0, 0.0),
-                        egui::Pos2::new(sr.max.x + 14.0, ctx.screen_rect().max.y),
-                    ],
-                    Stroke::new(1.0_f32, egui::Color32::from_white_alpha(13)),
-                );
+        // Edge-hover & search-focus state machine for auto-hiding floating glass sidebar
+        let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
+        let reveal_sidebar = self.sidebar_search_focused
+            || pointer_pos.is_some_and(|p| {
+                p.x <= 16.0 || (self.sidebar_hover_t > 0.02 && p.x <= 246.0)
             });
+        let sidebar_target = if reveal_sidebar { 1.0 } else { 0.0 };
+        if (self.sidebar_hover_t - sidebar_target).abs() > 0.001 {
+            let dt = ctx.input(|i| i.unstable_dt).min(1.0 / 60.0);
+            if reveal_sidebar {
+                self.sidebar_hover_t = (self.sidebar_hover_t + dt / 0.24).min(1.0);
+            } else {
+                self.sidebar_hover_t = (self.sidebar_hover_t - dt / 0.24).max(0.0);
+            }
+            ctx.request_repaint();
+        } else {
+            self.sidebar_hover_t = sidebar_target;
+        }
 
-        // 2. CentralPanel consuming the remaining width (screen_width - 220px, 100% full height)
+        // 1. Full-Bleed CentralPanel spanning 100% of viewport width (x = 0.0 .. screen_width)
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
@@ -934,13 +934,10 @@ impl eframe::App for FlacBoxApp {
                 }
             });
 
-        // 3. Bottom-Center Floating Pill (when Lyrics overlay is not fully covering)
+        // 2. Bottom-Center Floating Pill across full viewport width
         if !self.lyrics_open || self.lyrics_transition < 0.995 {
             let screen = ctx.screen_rect();
-            let content_rect = egui::Rect::from_min_max(
-                egui::Pos2::new(screen.min.x + 220.0, screen.min.y),
-                screen.max,
-            );
+            let content_rect = screen;
 
             let current = self
                 .current_path
@@ -1002,6 +999,49 @@ impl eframe::App for FlacBoxApp {
             self.autoplay,
             &mut self.covers,
         );
+
+        // 5b. Auto-Hiding Floating Curved Glass Sidebar Overlay (Order::Foreground)
+        if self.sidebar_hover_t > 0.001 {
+            let screen = ctx.screen_rect();
+            let t = self.sidebar_hover_t.clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - t).powi(3);
+            let card_x = -240.0 + (16.0 - (-240.0)) * eased;
+            let card_y = 24.0;
+            let card_w = 216.0;
+            let card_h = (screen.height() - 120.0).max(260.0);
+
+            egui::Area::new(egui::Id::new("floating_glass_sidebar"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::Pos2::new(card_x, card_y))
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(egui::Color32::from_rgba_unmultiplied(22, 22, 26, 242))
+                        .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(26)))
+                        .corner_radius(egui::CornerRadius::same(22))
+                        .shadow(egui::Shadow {
+                            offset: [0, 8],
+                            blur: 24,
+                            spread: 0,
+                            color: egui::Color32::from_black_alpha(145),
+                        })
+                        .inner_margin(Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_width(card_w - 28.0);
+                            ui.set_height(card_h - 28.0);
+                            let focus_req = std::mem::take(&mut self.focus_search_next);
+                            let (act, focused) = render_sidebar(
+                                ui,
+                                self.active_view,
+                                &mut self.search,
+                                focus_req,
+                            );
+                            sidebar_action = act;
+                            self.sidebar_search_focused = focused;
+                        });
+                });
+        } else {
+            self.sidebar_search_focused = false;
+        }
 
         // 6. Single Global Fixed Traffic-Light Overlay (anchored top-right at y = 26px across all views)
         let screen = ctx.screen_rect();

@@ -81,6 +81,7 @@ pub struct FlacBoxApp {
     lyrics_state: LyricsViewState,
     up_next_open: bool,
     search: String,
+    focus_search_next: bool,
     shuffle: bool,
     repeat: String,
     autoplay: bool,
@@ -158,6 +159,7 @@ impl FlacBoxApp {
             lyrics_state: LyricsViewState::default(),
             up_next_open: false,
             search: String::new(),
+            focus_search_next: false,
             shuffle: false,
             repeat: "off".to_string(),
             autoplay: true,
@@ -579,16 +581,16 @@ impl FlacBoxApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let wants_kb = ctx.wants_keyboard_input();
+        let typing_in_input = ctx.wants_keyboard_input();
         let focus_search = ctx.input(|i| {
             (i.modifiers.ctrl && i.key_pressed(Key::F))
-                || (!wants_kb && i.key_pressed(Key::Slash))
+                || (!typing_in_input && i.key_pressed(Key::Slash))
         });
         if focus_search {
-            ctx.memory_mut(|m| m.request_focus(egui::Id::new("sidebar_search_input")));
+            self.focus_search_next = true;
             return;
         }
-        if wants_kb {
+        if typing_in_input {
             return;
         }
         ctx.input(|i| {
@@ -712,8 +714,9 @@ impl eframe::App for FlacBoxApp {
                     .inner_margin(Margin::symmetric(14, 14)),
             )
             .show(ctx, |ui| {
+                let focus_req = std::mem::take(&mut self.focus_search_next);
                 sidebar_action =
-                    render_sidebar(ui, self.active_view, &mut self.search);
+                    render_sidebar(ui, self.active_view, &mut self.search, focus_req);
                 let sr = ui.max_rect();
                 ui.painter().line_segment(
                     [

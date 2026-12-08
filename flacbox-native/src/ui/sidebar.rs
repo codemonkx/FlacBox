@@ -20,6 +20,7 @@ pub fn render_sidebar(
     ui: &mut egui::Ui,
     active_view: NavView,
     search: &mut String,
+    focus_search: bool,
 ) -> Option<SidebarAction> {
     let mut action = None;
 
@@ -64,7 +65,7 @@ pub fn render_sidebar(
                     Stroke::new(1.5_f32, icon_col),
                 );
 
-                let text_w = (ui.available_width() - if search.is_empty() { 0.0 } else { 18.0 }).max(40.0);
+                let text_w = (ui.available_width() - 20.0).max(40.0);
                 let search_resp = ui.add_sized(
                     egui::vec2(text_w, 16.0),
                     egui::TextEdit::singleline(search)
@@ -72,11 +73,47 @@ pub fn render_sidebar(
                         .frame(false)
                         .hint_text("Search"),
                 );
+                if focus_search {
+                    search_resp.request_focus();
+                }
+                if search_resp.has_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    if !search.is_empty() {
+                        search.clear();
+                        if active_view == NavView::SearchResults {
+                            action = Some(SidebarAction::Navigate(NavView::Recent));
+                        }
+                    } else {
+                        search_resp.surrender_focus();
+                    }
+                }
                 if search_resp.changed() && !search.trim().is_empty() {
                     action = Some(SidebarAction::Navigate(NavView::SearchResults));
                 }
 
-                if !search.is_empty() {
+                if search.is_empty() {
+                    let (hint_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        hint_rect,
+                        CornerRadius::same(4),
+                        egui::Color32::from_white_alpha(16),
+                    );
+                    ui.painter().rect_stroke(
+                        hint_rect,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0_f32, egui::Color32::from_white_alpha(24)),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        hint_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "/",
+                        egui::FontId::monospace(10.0),
+                        egui::Color32::from_white_alpha(125),
+                    );
+                } else {
                     let (clr_rect, clr_resp) =
                         ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::click());
                     let cc = clr_rect.center();

@@ -28,7 +28,7 @@ pub fn render_recently_added(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             Frame::new()
-                .inner_margin(Margin::symmetric(32, 24))
+                .inner_margin(Margin::ZERO)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -51,6 +51,7 @@ pub fn render_recently_added(
                         });
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(84.0);
                             ui.spacing_mut().item_spacing.x = 10.0;
                             if header_pill_btn(ui, "⇄  Shuffle", false) {
                                 action = Some(ViewAction::PlayAll { shuffle: true });
@@ -115,12 +116,7 @@ pub fn render_albums_view(
     let mut action = None;
 
     Frame::new()
-        .inner_margin(Margin {
-            left: 32,
-            right: 32,
-            top: 24,
-            bottom: 0,
-        })
+        .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(

@@ -16,7 +16,7 @@ pub fn render_songs_view(
     let mut action = None;
 
     Frame::new()
-        .inner_margin(Margin::symmetric(32, 24))
+        .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -68,7 +68,7 @@ pub fn render_artists_view(
     let active_artist = selected_artist.or_else(|| artists.first().map(|a| a.name.as_str()));
 
     Frame::new()
-        .inner_margin(Margin::symmetric(32, 24))
+        .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.label(
                 RichText::new("Artists")
@@ -198,7 +198,7 @@ pub fn render_search_results(
         .collect();
 
     Frame::new()
-        .inner_margin(Margin::symmetric(32, 24))
+        .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -277,7 +277,7 @@ pub fn render_favorites_view(
     let mut action = None;
 
     Frame::new()
-        .inner_margin(Margin::symmetric(32, 24))
+        .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(

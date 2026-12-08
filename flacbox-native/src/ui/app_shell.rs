@@ -780,9 +780,9 @@ impl eframe::App for FlacBoxApp {
                 Frame::new()
                     .fill(egui::Color32::from_rgb(0x1C, 0x1C, 0x20))
                     .inner_margin(Margin {
-                        left: 0,
-                        right: 0,
-                        top: 36,
+                        left: 20,
+                        right: 20,
+                        top: 14,
                         bottom: 0,
                     }),
             )

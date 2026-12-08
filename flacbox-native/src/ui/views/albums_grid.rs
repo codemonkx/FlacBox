@@ -23,6 +23,7 @@ pub fn render_recently_added(
 
     let scroll_out = egui::ScrollArea::vertical()
         .id_salt("recently_added_scroll")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .vertical_scroll_offset(*scroll_y)
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -146,6 +147,7 @@ pub fn render_albums_view(
 
             let scroll_out = egui::ScrollArea::vertical()
                 .id_salt("albums_grid_scroll")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .vertical_scroll_offset(*scroll_y)
                 .auto_shrink([false, false])
                 .show_rows(ui, row_h, num_rows + 1, |ui, row_range| {

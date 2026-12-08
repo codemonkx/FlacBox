@@ -101,6 +101,12 @@ pub fn apply_figcraft_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(10.0, 6.0);
+    style.spacing.scroll = egui::style::ScrollStyle {
+        bar_width: 0.0,
+        bar_inner_margin: 0.0,
+        bar_outer_margin: 0.0,
+        ..egui::style::ScrollStyle::solid()
+    };
     ctx.set_style(style);
 }
 

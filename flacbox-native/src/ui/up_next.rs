@@ -125,6 +125,7 @@ pub fn render_up_next_popover(
 
                     egui::ScrollArea::vertical()
                         .id_salt("up_next_scroll")
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .max_height(max_h - 140.0)
                         .show(ui, |ui| {
                             if let Some(cur) = current {

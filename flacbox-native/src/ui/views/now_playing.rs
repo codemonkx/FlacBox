@@ -22,6 +22,7 @@ pub fn render_now_playing_view(
     let mut action = None;
 
     egui::ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             Frame::new()
@@ -243,6 +244,7 @@ pub fn render_now_playing_view(
                                 } else {
                                     egui::ScrollArea::vertical()
                                         .id_salt("np_lyrics_preview")
+                                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                                         .max_height(360.0)
                                         .show(ui, |ui| {
                                             for line in lines {

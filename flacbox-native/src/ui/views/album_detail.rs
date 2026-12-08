@@ -38,6 +38,7 @@ pub fn render_album_detail(
         ui.set_clip_rect(panel_rect);
 
         egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 Frame::new()

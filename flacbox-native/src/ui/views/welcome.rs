@@ -7,7 +7,9 @@ use super::ViewAction;
 pub fn render_welcome(ui: &mut egui::Ui) -> Option<ViewAction> {
     let mut action = None;
 
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    egui::ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space(56.0);
 

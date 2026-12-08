@@ -35,6 +35,7 @@ pub fn render_songs_view(
             ui.add_space(14.0);
 
             egui::ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .auto_shrink([false, false])
                 .show_rows(ui, 44.0, tracks.len() + 1, |ui, row_range| {
                     for idx in row_range {
@@ -86,6 +87,7 @@ pub fn render_artists_view(
                     |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("artists_left")
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                             .auto_shrink([false, false])
                             .show_rows(ui, 38.0, artists.len(), |ui, row_range| {
                                 for idx in row_range {
@@ -146,6 +148,7 @@ pub fn render_artists_view(
 
                         egui::ScrollArea::vertical()
                             .id_salt("artists_right")
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                             .auto_shrink([false, false])
                             .show_rows(ui, 46.0, matching.len() + 1, |ui, row_range| {
                                 for idx in row_range {
@@ -244,6 +247,7 @@ pub fn render_search_results(
             ui.add_space(8.0);
 
             egui::ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .auto_shrink([false, false])
                 .show_rows(ui, 46.0, matching_tracks.len() + 1, |ui, row_range| {
                     for idx in row_range {

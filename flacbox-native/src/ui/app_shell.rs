@@ -770,7 +770,7 @@ impl eframe::App for FlacBoxApp {
         let sidebar_t = ctx.animate_bool_with_time(
             egui::Id::new("floating_sidebar_anim"),
             target_open,
-            0.36,
+            if target_open { 0.36 } else { 0.22 },
         );
         self.sidebar_hover_t = sidebar_t;
 
@@ -1022,7 +1022,12 @@ impl eframe::App for FlacBoxApp {
         // 5b. Auto-Hiding Floating Curved Glass Sidebar Overlay (Order::Foreground)
         if sidebar_t > 0.001 {
             let screen = ctx.screen_rect();
-            let eased = (sidebar_t * sidebar_t * (3.0 - 2.0 * sidebar_t)).clamp(0.0, 1.0);
+            let eased = if target_open {
+                1.0 - (1.0 - sidebar_t).powi(5)
+            } else {
+                sidebar_t.powi(3)
+            }
+            .clamp(0.0, 1.0);
             let animated_x = -240.0 + (16.0 - (-240.0)) * eased;
             let card_y = 24.0;
             let card_w = 216.0;

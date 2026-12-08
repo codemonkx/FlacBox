@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::UNIX_EPOCH,
 };
 
@@ -440,6 +441,8 @@ fn scan_single_file(path: &Path, cache_dir: &Path) -> Option<(ScannedTrack, u64)
     ))
 }
 
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn extract_cover(
     path: &Path,
     tag: Option<&lofty::tag::Tag>,
@@ -489,8 +492,20 @@ fn extract_cover(
     } else {
         img
     };
-    thumb.to_rgb8().save(&out_path).ok()?;
-    Some(out_path.to_string_lossy().to_string())
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = cache_dir.join(format!("{key}.{seq}.tmp.jpg"));
+    thumb
+        .to_rgb8()
+        .save_with_format(&tmp_path, image::ImageFormat::Jpeg)
+        .ok()?;
+    if fs::rename(&tmp_path, &out_path).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    if out_path.exists() {
+        Some(out_path.to_string_lossy().to_string())
+    } else {
+        None
+    }
 }
 
 /// Extract the original, unresized embedded artwork bytes (or sidecar cover image) directly from disk.
@@ -745,57 +760,43 @@ pub fn clear_cover_cache() -> Result<(), String> {
     Ok(())
 }
 
-/// Clear cached cover thumbnails, reset `cover_file` in SQLite, sync watched folders,
-/// and re-extract embedded or folder cover artwork for all library tracks.
+/// Clear cached cover thumbnails, reset `cover_file` in SQLite, force a full rescan
+/// across all watched directories & existing tracks, and re-extract embedded or folder artwork.
 pub fn rebuild_artwork_cache() -> Result<Vec<ScannedTrack>, String> {
     clear_cover_cache()?;
+    let watched: Vec<String>;
     {
         let conn = open_db()?;
         conn.execute("UPDATE tracks SET cover_file = NULL", [])
             .map_err(|e| e.to_string())?;
+        watched = load_watched_folders(&conn);
     }
-    let _ = incremental_sync();
 
-    let lib = load_library()?;
-    let cache_dir = app_data_dir()?.join("cache").join("covers");
-    let _ = fs::create_dir_all(&cache_dir);
-
-    let extracted: Vec<(String, Option<String>)> = lib
-        .tracks
-        .par_iter()
-        .map(|t| {
-            let p = Path::new(&t.path);
-            let cover = if let Ok(tagged) = lofty::read_from_path(p) {
-                let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-                extract_cover(
-                    p,
-                    tag,
-                    &cache_dir,
-                    &t.album,
-                    t.album_artist.as_deref().unwrap_or(&t.artist),
-                )
-            } else {
-                extract_cover(
-                    p,
-                    None,
-                    &cache_dir,
-                    &t.album,
-                    t.album_artist.as_deref().unwrap_or(&t.artist),
-                )
-            };
-            (t.path.clone(), cover)
-        })
-        .collect();
-
-    let mut conn = open_db()?;
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
-    for (path, cover) in &extracted {
-        let _ = tx.execute(
-            "UPDATE tracks SET cover_file = ?1 WHERE path = ?2",
-            params![cover, path],
-        );
+    let mut all_paths: HashSet<PathBuf> = HashSet::new();
+    for folder in &watched {
+        let fp = Path::new(folder);
+        if fp.exists() {
+            for entry in WalkDir::new(fp).follow_links(true).into_iter().flatten() {
+                let ep = entry.path();
+                if ep.is_file() && is_audio_file(ep) {
+                    all_paths.insert(ep.to_path_buf());
+                }
+            }
+        }
     }
-    tx.commit().map_err(|e| e.to_string())?;
+    if let Ok(lib) = load_library() {
+        for t in lib.tracks {
+            let p = PathBuf::from(&t.path);
+            if p.is_file() && is_audio_file(&p) {
+                all_paths.insert(p);
+            }
+        }
+    }
+
+    let path_vec: Vec<PathBuf> = all_paths.into_iter().collect();
+    if !path_vec.is_empty() {
+        let _ = scan_paths(&path_vec)?;
+    }
 
     Ok(load_library()?.tracks)
 }

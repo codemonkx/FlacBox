@@ -671,7 +671,7 @@ impl eframe::App for FlacBoxApp {
             ctx.request_repaint();
         }
 
-        self.covers.poll_uploads(ctx);
+        self.covers.poll_uploads(ctx, !self.importing);
         self.poll_background(ctx);
         self.sync_active_cover(ctx);
         self.poll_media_keys();

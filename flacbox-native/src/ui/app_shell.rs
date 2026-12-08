@@ -70,6 +70,8 @@ pub struct FlacBoxApp {
     album_origin_rect: Option<egui::Rect>,
     album_detail_open: bool,
     album_detail_t: f32,
+    albums_scroll_y: f32,
+    recently_added_scroll_y: f32,
     selected_artist: Option<String>,
     lyrics_open: bool,
     lyrics_transition: f32,
@@ -145,6 +147,8 @@ impl FlacBoxApp {
             album_origin_rect: None,
             album_detail_open: false,
             album_detail_t: 0.0,
+            albums_scroll_y: 0.0,
+            recently_added_scroll_y: 0.0,
             selected_artist: None,
             lyrics_open: false,
             lyrics_transition: 0.0,
@@ -753,6 +757,7 @@ impl eframe::App for FlacBoxApp {
                     } else {
                         None
                     };
+                    let lock_scroll = self.album_detail_t > 0.001;
                     let panel_rect = ui.available_rect_before_wrap();
                     view_action = match self.active_view {
                         NavView::Recent => {
@@ -770,6 +775,8 @@ impl eframe::App for FlacBoxApp {
                                                 &self.albums,
                                                 cur_path,
                                                 hidden_album,
+                                                &mut self.recently_added_scroll_y,
+                                                lock_scroll,
                                                 &mut self.covers,
                                             );
                                         },
@@ -784,6 +791,8 @@ impl eframe::App for FlacBoxApp {
                                     &self.albums,
                                     cur_path,
                                     None,
+                                    &mut self.recently_added_scroll_y,
+                                    lock_scroll,
                                     &mut self.covers,
                                 )
                             }
@@ -801,6 +810,8 @@ impl eframe::App for FlacBoxApp {
                                                 ctx,
                                                 &self.albums,
                                                 hidden_album,
+                                                &mut self.albums_scroll_y,
+                                                lock_scroll,
                                                 &mut self.covers,
                                             );
                                         },
@@ -808,7 +819,15 @@ impl eframe::App for FlacBoxApp {
                                 }
                                 None
                             } else {
-                                render_albums_view(ui, ctx, &self.albums, None, &mut self.covers)
+                                render_albums_view(
+                                    ui,
+                                    ctx,
+                                    &self.albums,
+                                    None,
+                                    &mut self.albums_scroll_y,
+                                    lock_scroll,
+                                    &mut self.covers,
+                                )
                             }
                         }
                         NavView::Artists => render_artists_view(

@@ -15,11 +15,15 @@ pub fn render_recently_added(
     albums: &[AlbumInfo],
     current_path: Option<&str>,
     hidden_album: Option<&str>,
+    scroll_y: &mut f32,
+    lock_scroll: bool,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
 
-    egui::ScrollArea::vertical()
+    let scroll_out = egui::ScrollArea::vertical()
+        .id_salt("recently_added_scroll")
+        .vertical_scroll_offset(*scroll_y)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             Frame::new()
@@ -91,6 +95,10 @@ pub fn render_recently_added(
                 });
         });
 
+    if !lock_scroll {
+        *scroll_y = scroll_out.state.offset.y;
+    }
+
     action
 }
 
@@ -99,6 +107,8 @@ pub fn render_albums_view(
     ctx: &egui::Context,
     albums: &[AlbumInfo],
     hidden_album: Option<&str>,
+    scroll_y: &mut f32,
+    lock_scroll: bool,
     covers: &mut CoverTextureCache,
 ) -> Option<ViewAction> {
     let mut action = None;
@@ -134,7 +144,9 @@ pub fn render_albums_view(
             let row_h = card_w + 42.0 + gap;
             let num_rows = albums.len().div_ceil(cols);
 
-            egui::ScrollArea::vertical()
+            let scroll_out = egui::ScrollArea::vertical()
+                .id_salt("albums_grid_scroll")
+                .vertical_scroll_offset(*scroll_y)
                 .auto_shrink([false, false])
                 .show_rows(ui, row_h, num_rows + 1, |ui, row_range| {
                     for row_idx in row_range {
@@ -162,6 +174,9 @@ pub fn render_albums_view(
                         ui.add_space(gap);
                     }
                 });
+            if !lock_scroll {
+                *scroll_y = scroll_out.state.offset.y;
+            }
         });
 
     action

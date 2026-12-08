@@ -15,6 +15,7 @@ use crate::ui::theme;
 
 pub enum ViewAction {
     PlayTrack(String),
+    PlaySongAt(usize),
     PlayAll { shuffle: bool },
     PlayAlbum { album: String, shuffle: bool },
     OpenAlbum {

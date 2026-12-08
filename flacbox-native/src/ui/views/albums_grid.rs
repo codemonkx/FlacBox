@@ -399,7 +399,7 @@ fn clean_album_display_title(raw: &str) -> String {
     out
 }
 
-fn header_pill_btn(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
+pub(super) fn header_pill_btn(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
     let w = if primary { 104.0 } else { 98.0 };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
     let alpha = ui.opacity();

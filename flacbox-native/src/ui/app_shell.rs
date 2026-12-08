@@ -72,6 +72,7 @@ pub struct FlacBoxApp {
     album_detail_t: f32,
     albums_scroll_y: f32,
     recently_added_scroll_y: f32,
+    songs_scroll_y: f32,
     selected_artist: Option<String>,
     lyrics_open: bool,
     lyrics_transition: f32,
@@ -153,6 +154,7 @@ impl FlacBoxApp {
             album_detail_t: 0.0,
             albums_scroll_y: 0.0,
             recently_added_scroll_y: 0.0,
+            songs_scroll_y: 0.0,
             selected_artist: None,
             lyrics_open: false,
             lyrics_transition: 0.0,
@@ -939,6 +941,7 @@ impl eframe::App for FlacBoxApp {
                             ctx,
                             &self.tracks,
                             cur_path,
+                            &mut self.songs_scroll_y,
                             &mut self.covers,
                         ),
                         NavView::SearchResults => render_search_results(
@@ -1277,6 +1280,15 @@ impl eframe::App for FlacBoxApp {
         if let Some(act) = view_action {
             match act {
                 ViewAction::PlayTrack(path) => self.play_path(&path, true),
+                ViewAction::PlaySongAt(idx) => {
+                    if let Some(track) = self.tracks.get(idx).cloned() {
+                        self.queue = self.tracks[idx + 1..]
+                            .iter()
+                            .map(|t| t.path.clone())
+                            .collect();
+                        self.play_path(&track.path, true);
+                    }
+                }
                 ViewAction::PlayAll { shuffle } => {
                     let all_paths: Vec<String> =
                         self.tracks.iter().map(|t| t.path.clone()).collect();

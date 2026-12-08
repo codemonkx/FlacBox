@@ -6,7 +6,6 @@ use crate::bitperfect::OutputMode;
 use super::ViewAction;
 
 const CARD_BG: Color32 = Color32::from_rgb(28, 28, 33);
-const CARD_BORDER: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18); // ~0.07 white
 const PILL_SURFACE: Color32 = Color32::from_rgb(0x24, 0x24, 0x2A);
 const BTN_SURFACE: Color32 = Color32::from_rgb(0x26, 0x26, 0x2C);
 const BTN_SURFACE_HOVER: Color32 = Color32::from_rgb(0x31, 0x31, 0x39);
@@ -14,14 +13,13 @@ const TOGGLE_CRIMSON: Color32 = Color32::from_rgb(0xFA, 0x2D, 0x48);
 const TOGGLE_OFF_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x3D);
 const STATUS_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
 const DESTRUCTIVE_RED: Color32 = Color32::from_rgb(0xFF, 0x69, 0x61);
-const TOP_ROW_H: f32 = 52.0;
-const BOTTOM_BODY_H: f32 = 148.0;
+const TOP_ROW_H: f32 = 56.0;
+const SHORTCUT_ROW_H: f32 = 46.0;
 
 #[derive(Clone, Copy)]
 enum HeaderIcon {
     Waveform,
     Layers,
-    Sparkle,
     Keyboard,
 }
 
@@ -36,7 +34,7 @@ fn sub_text() -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, 115)
 }
 fn hairline_col() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 15)
+    Color32::from_rgba_unmultiplied(255, 255, 255, 13)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -57,22 +55,16 @@ pub fn render_settings_view(
     let rg_off_id = ui.id().with("settings_rg_off");
     let mut rg_off = ui.ctx().data(|d| d.get_temp::<bool>(rg_off_id)).unwrap_or(false);
 
-    let mesh_id = ui.id().with("settings_dynamic_mesh_lyrics");
-    let mut dynamic_mesh = ui.ctx().data(|d| d.get_temp::<bool>(mesh_id)).unwrap_or(true);
-
-    let badges_id = ui.id().with("settings_show_codec_badges");
-    let mut show_badges = ui.ctx().data(|d| d.get_temp::<bool>(badges_id)).unwrap_or(true);
-
     let avail_w = ui.available_width();
     let avail_h = ui.available_height();
-    let total_w = (avail_w - 96.0).clamp(640.0, 1320.0);
+    let total_w = (avail_w - 96.0).clamp(640.0, 1280.0);
     let side_pad = ((avail_w - total_w) * 0.5).max(48.0);
-    let gap = 22.0_f32;
+    let gap = 24.0_f32;
     let col_w = ((total_w - gap) * 0.5).floor();
-    let content_h = 678.0_f32;
-    let extra_top = ((avail_h - 32.0 - 88.0 - content_h) * 0.5).max(0.0);
+    let content_h = 626.0_f32;
+    let extra_top = ((avail_h - 36.0 - 88.0 - content_h) * 0.5).max(0.0);
 
-    ui.add_space(32.0 + extra_top);
+    ui.add_space(36.0 + extra_top);
     ui.horizontal(|ui| {
         ui.add_space(side_pad);
         ui.vertical(|ui| {
@@ -94,9 +86,9 @@ pub fn render_settings_view(
                     );
                 });
             });
-            ui.add_space(16.0);
+            ui.add_space(18.0);
 
-            // Top Row: Audio & Playback (left) + Library & Metadata (right)
+            // Top Row: 2 Equal-Height Columns (50% / 50%, 24.0px gap)
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
 
@@ -396,7 +388,7 @@ pub fn render_settings_view(
 
                     inset_divider(ui);
 
-                    // Row 3: Supported Audio Codecs (6 individual pill chips)
+                    // Row 3: Supported Audio Codecs (6 individual mini pill badges)
                     bento_row(ui, TOP_ROW_H, |ui| {
                         row_title_sub(
                             ui,
@@ -463,135 +455,61 @@ pub fn render_settings_view(
 
             ui.add_space(gap);
 
-            // Bottom Row: Appearance & Behavior (left) + Keyboard Shortcuts (right)
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
+            // Bottom Row: Full-Width Keyboard Shortcuts Card (3-column x 2-row horizontal grid)
+            bento_card(ui, total_w, |ui| {
+                inside_card_header(
+                    ui,
+                    HeaderIcon::Keyboard,
+                    "Keyboard Shortcuts",
+                    "Control FlacBox with ease",
+                );
 
-                // Bottom-Left Card: Appearance & Behavior (with live 110x132 mini preview card)
-                bento_card(ui, col_w, |ui| {
-                    inside_card_header(
-                        ui,
-                        HeaderIcon::Sparkle,
-                        "Appearance & Behavior",
-                        "Make FlacBox look and behave the way you like",
-                    );
+                let rows = [
+                    [
+                        ("Space", "Play / Pause"),
+                        ("N / P", "Next / Previous"),
+                        ("← / →", "Seek ±5s"),
+                    ],
+                    [
+                        ("C", "Full-Screen Lyrics"),
+                        ("Q", "Up Next Queue"),
+                        ("Esc", "Close Overlay"),
+                    ],
+                ];
+                let inner_w = ui.available_width();
+                let gutter = 24.0_f32;
+                let cell_w = ((inner_w - gutter * 2.0 - 2.0) / 3.0).max(160.0);
 
+                for (r_idx, row) in rows.into_iter().enumerate() {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), BOTTOM_BODY_H),
+                        egui::vec2(inner_w, SHORTCUT_ROW_H),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            ui.spacing_mut().item_spacing.x = 16.0;
-                            render_lyrics_mesh_preview(ui, dynamic_mesh, show_badges);
-
-                            let rows_w = (ui.available_width()).max(160.0);
-                            let row_h = (BOTTOM_BODY_H - 1.0) * 0.5;
-                            ui.vertical(|ui| {
-                                ui.set_width(rows_w);
-                                ui.spacing_mut().item_spacing.y = 0.0;
-
-                                bento_row(ui, row_h, |ui| {
-                                    row_title_sub(
-                                        ui,
-                                        "Dynamic Mesh in Lyrics",
-                                        "Ambient artwork glow in Lyrics view",
-                                        false,
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            for (c_idx, (key, desc)) in row.into_iter().enumerate() {
+                                shortcut_cell(ui, cell_w, key, desc);
+                                if c_idx < 2 {
+                                    ui.add_space(gutter * 0.5);
+                                    let (vdiv, _) = ui.allocate_exact_size(
+                                        egui::vec2(1.0, SHORTCUT_ROW_H),
+                                        Sense::hover(),
                                     );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if crimson_toggle_pill(
-                                                ui,
-                                                "settings_toggle_mesh",
-                                                dynamic_mesh,
-                                                false,
-                                            ) {
-                                                dynamic_mesh = !dynamic_mesh;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(mesh_id, dynamic_mesh)
-                                                });
-                                            }
-                                        },
+                                    ui.painter().line_segment(
+                                        [
+                                            Pos2::new(vdiv.center().x, vdiv.min.y + 8.0),
+                                            Pos2::new(vdiv.center().x, vdiv.max.y - 8.0),
+                                        ],
+                                        Stroke::new(1.0_f32, hairline_col()),
                                     );
-                                });
-
-                                full_hairline_divider(ui);
-
-                                bento_row(ui, row_h, |ui| {
-                                    row_title_sub(
-                                        ui,
-                                        "Codec Badges in Lists",
-                                        "Show HI-RES / LOSSLESS badges",
-                                        false,
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if crimson_toggle_pill(
-                                                ui,
-                                                "settings_toggle_badges",
-                                                show_badges,
-                                                false,
-                                            ) {
-                                                show_badges = !show_badges;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(badges_id, show_badges)
-                                                });
-                                            }
-                                        },
-                                    );
-                                });
-                            });
+                                    ui.add_space(gutter * 0.5);
+                                }
+                            }
                         },
                     );
-                });
-
-                // Bottom-Right Card: Keyboard Shortcuts (2x3 grid with 1px center divider & 24px gutter)
-                bento_card(ui, col_w, |ui| {
-                    inside_card_header(
-                        ui,
-                        HeaderIcon::Keyboard,
-                        "Keyboard Shortcuts",
-                        "Control FlacBox with ease",
-                    );
-
-                    let grid_rows = [
-                        (("Space", "Play / Pause"), ("N / P", "Next / Previous")),
-                        (("← / →", "Seek ±5s"), ("C", "Full-Screen Lyrics")),
-                        (("Q", "Up Next Queue"), ("Esc", "Close Overlay")),
-                    ];
-                    let sc_row_h = ((BOTTOM_BODY_H - 2.0) / 3.0).floor();
-                    let gutter = 24.0_f32;
-                    let inner_w = ui.available_width();
-                    let cell_w = ((inner_w - gutter - 1.0) * 0.5).max(110.0);
-
-                    for (idx, (left_sc, right_sc)) in grid_rows.into_iter().enumerate() {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(inner_w, sc_row_h),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                shortcut_cell(ui, cell_w, left_sc.0, left_sc.1);
-                                ui.add_space(gutter * 0.5);
-                                let (vdiv, _) = ui.allocate_exact_size(
-                                    egui::vec2(1.0, sc_row_h),
-                                    Sense::hover(),
-                                );
-                                ui.painter().line_segment(
-                                    [
-                                        Pos2::new(vdiv.center().x, vdiv.min.y + 6.0),
-                                        Pos2::new(vdiv.center().x, vdiv.max.y - 6.0),
-                                    ],
-                                    Stroke::new(1.0_f32, hairline_col()),
-                                );
-                                ui.add_space(gutter * 0.5);
-                                shortcut_cell(ui, cell_w, right_sc.0, right_sc.1);
-                            },
-                        );
-                        if idx + 1 < 3 {
-                            full_hairline_divider(ui);
-                        }
+                    if r_idx == 0 {
+                        inset_divider(ui);
                     }
-                });
+                }
             });
 
             ui.add_space(88.0);
@@ -611,19 +529,22 @@ fn backend_display_name(mode: OutputMode) -> &'static str {
 }
 
 fn bento_card(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
-    Frame::new()
-        .fill(CARD_BG)
-        .stroke(Stroke::new(
-            1.0_f32,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-        ))
-        .corner_radius(CornerRadius::same(16))
-        .inner_margin(Margin::same(20))
-        .show(ui, |ui| {
-            ui.set_width((width - 40.0).max(200.0));
-            ui.spacing_mut().item_spacing.y = 0.0;
-            add_contents(ui);
-        });
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        Frame::new()
+            .fill(CARD_BG)
+            .stroke(Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+            ))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::same(20))
+            .show(ui, |ui| {
+                ui.set_width((width - 40.0).max(200.0));
+                ui.spacing_mut().item_spacing.y = 0.0;
+                add_contents(ui);
+            });
+    });
 }
 
 fn inside_card_header(ui: &mut egui::Ui, icon: HeaderIcon, title: &str, subtitle: &str) {
@@ -648,7 +569,7 @@ fn inside_card_header(ui: &mut egui::Ui, icon: HeaderIcon, title: &str, subtitle
         });
     });
     ui.add_space(12.0);
-    full_hairline_divider(ui);
+    inset_divider(ui);
 }
 
 fn paint_header_icon(painter: &egui::Painter, c: Pos2, icon: HeaderIcon) {
@@ -689,13 +610,6 @@ fn paint_header_icon(painter: &egui::Painter, c: Pos2, icon: HeaderIcon) {
                 }
             }
         }
-        HeaderIcon::Sparkle => {
-            let s = Stroke::new(1.6_f32, col);
-            painter.line_segment([Pos2::new(c.x, c.y - 7.5), Pos2::new(c.x, c.y + 7.5)], s);
-            painter.line_segment([Pos2::new(c.x - 7.5, c.y), Pos2::new(c.x + 7.5, c.y)], s);
-            painter.circle_filled(c, 2.4, col);
-            painter.circle_filled(Pos2::new(c.x + 6.0, c.y - 6.0), 1.6, col);
-        }
         HeaderIcon::Keyboard => {
             let r = Rect::from_center_size(c, egui::vec2(17.0, 12.0));
             painter.rect_stroke(
@@ -728,10 +642,6 @@ fn bento_row(ui: &mut egui::Ui, height: f32, add_contents: impl FnOnce(&mut egui
 }
 
 fn inset_divider(ui: &mut egui::Ui) {
-    full_hairline_divider(ui);
-}
-
-fn full_hairline_divider(ui: &mut egui::Ui) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
     ui.painter().line_segment(
@@ -844,79 +754,6 @@ fn codec_chip(ui: &mut egui::Ui, label: &str) {
     );
     ui.painter()
         .text(rect.center(), egui::Align2::CENTER_CENTER, label, font, col);
-}
-
-fn render_lyrics_mesh_preview(ui: &mut egui::Ui, dynamic_mesh: bool, show_badges: bool) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(110.0, 132.0), Sense::hover());
-    let p = ui.painter();
-
-    if dynamic_mesh {
-        p.rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(24, 16, 20));
-        p.circle_filled(
-            Pos2::new(rect.min.x + 34.0, rect.min.y + 42.0),
-            44.0,
-            Color32::from_rgba_unmultiplied(250, 45, 72, 78),
-        );
-        p.circle_filled(
-            Pos2::new(rect.max.x - 24.0, rect.max.y - 34.0),
-            38.0,
-            Color32::from_rgba_unmultiplied(255, 120, 72, 54),
-        );
-    } else {
-        p.rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(22, 22, 26));
-        p.rect_filled(
-            Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y)),
-            CornerRadius::same(12),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 6),
-        );
-    }
-
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(12),
-        Stroke::new(1.0_f32, Color32::from_white_alpha(26)),
-        egui::StrokeKind::Inside,
-    );
-
-    // Mini album cover inside preview
-    let art = Rect::from_center_size(Pos2::new(rect.center().x, rect.min.y + 46.0), egui::vec2(52.0, 52.0));
-    p.rect_filled(
-        art,
-        CornerRadius::same(8),
-        if dynamic_mesh {
-            Color32::from_rgb(48, 22, 30)
-        } else {
-            Color32::from_rgb(36, 36, 42)
-        },
-    );
-    p.circle_filled(
-        art.center(),
-        14.0,
-        if dynamic_mesh {
-            TOGGLE_CRIMSON
-        } else {
-            Color32::from_white_alpha(64)
-        },
-    );
-    p.circle_filled(art.center(), 6.0, Color32::from_rgb(20, 20, 24));
-
-    if show_badges {
-        let badge = Rect::from_center_size(Pos2::new(rect.center().x, rect.min.y + 84.0), egui::vec2(46.0, 14.0));
-        p.rect_filled(badge, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20));
-        p.text(
-            badge.center(),
-            egui::Align2::CENTER_CENTER,
-            "HI-RES",
-            egui::FontId::proportional(8.0),
-            Color32::from_white_alpha(220),
-        );
-    }
-
-    // Miniature lyric lines
-    for (dy, w, a) in [(104.0_f32, 64.0_f32, 210_u8), (114.0, 48.0, 110), (122.0, 56.0, 70)] {
-        let line = Rect::from_center_size(Pos2::new(rect.center().x, rect.min.y + dy), egui::vec2(w, 4.0));
-        p.rect_filled(line, 2.0, Color32::from_white_alpha(a));
-    }
 }
 
 fn crimson_toggle_pill(ui: &mut egui::Ui, id_salt: &str, on: bool, dimmed: bool) -> bool {

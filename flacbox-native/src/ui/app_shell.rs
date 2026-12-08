@@ -91,6 +91,9 @@ pub struct FlacBoxApp {
     lyrics_transition_from: f32,
     lyrics_transition_start: Option<std::time::Instant>,
     pill_artwork_rect: Option<egui::Rect>,
+    volume_icon_rect: Option<egui::Rect>,
+    volume_popover_rect: Option<egui::Rect>,
+    last_volume_scroll_time: Option<std::time::Instant>,
     lyrics_state: LyricsViewState,
     up_next_open: bool,
     search: String,
@@ -227,6 +230,9 @@ impl FlacBoxApp {
             lyrics_transition_from: 0.0,
             lyrics_transition_start: None,
             pill_artwork_rect: None,
+            volume_icon_rect: None,
+            volume_popover_rect: None,
+            last_volume_scroll_time: None,
             lyrics_state: LyricsViewState::default(),
             up_next_open: false,
             search: String::new(),
@@ -923,8 +929,34 @@ impl FlacBoxApp {
 
 impl eframe::App for FlacBoxApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let mut wheel_vol_delta = 0.0_f32;
+        let vol_hit_icon = self.volume_icon_rect.map(|r| r.expand(4.0));
+        let vol_hit_pop = self.volume_popover_rect;
         ctx.input_mut(|i| {
-            if !i.modifiers.ctrl {
+            let hover_vol = i.pointer.latest_pos().is_some_and(|p| {
+                vol_hit_icon.is_some_and(|r| r.contains(p))
+                    || vol_hit_pop.is_some_and(|r| r.contains(p))
+            });
+            if hover_vol {
+                let mut consumed = false;
+                for ev in &mut i.events {
+                    if let egui::Event::MouseWheel { delta, .. } = ev {
+                        if delta.y.abs() > 0.001 {
+                            wheel_vol_delta += if delta.y > 0.0 { 0.05 } else { -0.05 };
+                            *delta = egui::Vec2::ZERO;
+                            consumed = true;
+                        }
+                    }
+                }
+                if !consumed && i.raw_scroll_delta.y.abs() > 0.001 {
+                    wheel_vol_delta += if i.raw_scroll_delta.y > 0.0 { 0.05 } else { -0.05 };
+                    consumed = true;
+                }
+                if consumed {
+                    i.raw_scroll_delta = egui::Vec2::ZERO;
+                    i.smooth_scroll_delta = egui::Vec2::ZERO;
+                }
+            } else if !i.modifiers.ctrl {
                 i.raw_scroll_delta *= 2.8;
                 i.smooth_scroll_delta *= 2.8;
                 for ev in &mut i.events {
@@ -940,6 +972,14 @@ impl eframe::App for FlacBoxApp {
                 }
             }
         });
+        if wheel_vol_delta.abs() > 0.001 {
+            let cur_vol = self.audio.snapshot().volume;
+            let new_vol = (cur_vol + wheel_vol_delta).clamp(0.0, 1.0);
+            let _ = self.audio.set_volume(new_vol);
+            self.persisted.volume = Some(new_vol);
+            self.last_volume_scroll_time = Some(std::time::Instant::now());
+            ctx.request_repaint();
+        }
 
         let (is_focused, focus_event) = ctx.input(|i| {
             let ev = i
@@ -1289,6 +1329,9 @@ impl eframe::App for FlacBoxApp {
                 self.active_cover_texture.as_ref(),
                 &mut self.covers,
                 &mut self.pill_artwork_rect,
+                &mut self.volume_icon_rect,
+                &mut self.volume_popover_rect,
+                self.last_volume_scroll_time,
             );
         }
 

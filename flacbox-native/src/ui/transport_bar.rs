@@ -34,6 +34,9 @@ pub fn render_transport_bar(
     active_cover: Option<&egui::TextureHandle>,
     covers: &mut CoverTextureCache,
     out_art_rect: &mut Option<Rect>,
+    out_volume_icon_rect: &mut Option<Rect>,
+    out_volume_popover_rect: &mut Option<Rect>,
+    last_volume_scroll_time: Option<std::time::Instant>,
 ) -> Option<TransportAction> {
     let mut action = None;
     let pill_fade = (1.0 - (lyrics_transition / 0.4).clamp(0.0, 1.0)).clamp(0.0, 1.0);
@@ -48,7 +51,10 @@ pub fn render_transport_bar(
     let mut favorited = ctx.data_mut(|d| d.get_temp::<bool>(fav_id).unwrap_or(false));
     let mut vol_open = ctx.data_mut(|d| d.get_temp::<bool>(vol_pop_id).unwrap_or(false));
     let mut vol_anchor_center = Pos2::ZERO;
+    let mut vol_btn_rect = Rect::NOTHING;
+    let mut vol_hovered = false;
     let mut actual_pill_rect = Rect::NOTHING;
+    *out_volume_popover_rect = None;
 
     egui::Area::new(egui::Id::new("floating_player_pill"))
         .order(Order::Foreground)
@@ -286,7 +292,12 @@ pub fn render_transport_bar(
             }
             rx += r_step;
             vol_anchor_center = Pos2::new(rx, ry);
-            if pill_volume_btn(ui, vol_anchor_center, vol_open) {
+            let (vol_clicked, btn_rect, hovered) =
+                pill_volume_btn(ui, vol_anchor_center, vol_open, snap.volume);
+            vol_btn_rect = btn_rect;
+            vol_hovered = hovered;
+            *out_volume_icon_rect = Some(btn_rect);
+            if vol_clicked {
                 vol_open = !vol_open;
                 ctx.data_mut(|d| d.insert_temp(vol_pop_id, vol_open));
             }
@@ -304,6 +315,7 @@ pub fn render_transport_bar(
             ),
             egui::vec2(pop_w, pop_h),
         );
+        *out_volume_popover_rect = Some(pop_rect);
         let mut close_pop = false;
         egui::Area::new(egui::Id::new("floating_volume_popover"))
             .order(Order::Foreground)
@@ -364,6 +376,69 @@ pub fn render_transport_bar(
         }
         if close_pop {
             ctx.data_mut(|d| d.insert_temp(vol_pop_id, false));
+        }
+    } else if vol_btn_rect != Rect::NOTHING {
+        let scroll_elapsed = last_volume_scroll_time.map(|t| t.elapsed().as_secs_f32());
+        let scroll_active = scroll_elapsed.is_some_and(|e| e < 1.2);
+        if vol_hovered || scroll_active {
+            let hud_alpha = if vol_hovered {
+                1.0
+            } else if let Some(e) = scroll_elapsed {
+                if e < 0.9 {
+                    1.0
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    ((1.2 - e) / 0.3).clamp(0.0, 1.0)
+                }
+            } else {
+                0.0
+            };
+            if hud_alpha > 0.01 {
+                if scroll_active && !vol_hovered {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                }
+                let pct = (snap.volume.clamp(0.0, 1.0) * 100.0).round() as u32;
+                let hud_w = 46.0_f32;
+                let hud_h = 24.0_f32;
+                let hud_rect = Rect::from_min_size(
+                    Pos2::new(
+                        (vol_btn_rect.center().x - hud_w * 0.5)
+                            .clamp(content_rect.min.x + 8.0, content_rect.max.x - hud_w - 8.0),
+                        vol_btn_rect.min.y - hud_h - 10.0,
+                    ),
+                    egui::vec2(hud_w, hud_h),
+                );
+                let painter = ctx.layer_painter(egui::LayerId::new(
+                    Order::Foreground,
+                    egui::Id::new("volume_hud_pill"),
+                ));
+                painter.rect_filled(
+                    hud_rect,
+                    CornerRadius::same(12),
+                    Color32::from_rgba_unmultiplied(
+                        22,
+                        22,
+                        27,
+                        (238.0 * hud_alpha * pill_fade).round() as u8,
+                    ),
+                );
+                painter.rect_stroke(
+                    hud_rect,
+                    CornerRadius::same(12),
+                    Stroke::new(
+                        1.0_f32,
+                        Color32::from_white_alpha((34.0 * hud_alpha * pill_fade).round() as u8),
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    hud_rect.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{pct}%"),
+                    egui::FontId::proportional(11.5),
+                    Color32::from_white_alpha((245.0 * hud_alpha * pill_fade).round() as u8),
+                );
+            }
         }
     }
 
@@ -816,7 +891,12 @@ fn pill_queue_btn(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
     resp.clicked()
 }
 
-fn pill_volume_btn(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
+fn pill_volume_btn(
+    ui: &mut egui::Ui,
+    center: Pos2,
+    active: bool,
+    volume: f32,
+) -> (bool, Rect, bool) {
     let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
     let resp = ui.interact(rect, ui.id().with("pill_volume"), Sense::click());
     if active {
@@ -831,33 +911,56 @@ fn pill_volume_btn(ui: &mut egui::Ui, center: Pos2, active: bool) -> bool {
     } else {
         Color32::from_white_alpha(184)
     };
-    let body = Rect::from_center_size(Pos2::new(center.x - 4.0, center.y), egui::vec2(3.0, 5.0));
+    let body = Rect::from_center_size(Pos2::new(center.x - 4.5, center.y), egui::vec2(3.0, 5.0));
     ui.painter().rect_filled(body, 0.7, color);
     ui.painter().add(egui::Shape::convex_polygon(
         vec![
-            Pos2::new(center.x - 2.8, center.y - 2.5),
-            Pos2::new(center.x + 1.2, center.y - 5.2),
-            Pos2::new(center.x + 1.2, center.y + 5.2),
-            Pos2::new(center.x - 2.8, center.y + 2.5),
+            Pos2::new(center.x - 3.3, center.y - 2.5),
+            Pos2::new(center.x + 0.7, center.y - 5.2),
+            Pos2::new(center.x + 0.7, center.y + 5.2),
+            Pos2::new(center.x - 3.3, center.y + 2.5),
         ],
         color,
         Stroke::NONE,
     ));
-    let draw_arc = |dx: f32, half_h: f32| {
-        ui.painter().add(egui::Shape::line(
-            vec![
-                Pos2::new(center.x + dx - 0.6, center.y - half_h),
-                Pos2::new(center.x + dx + 0.7, center.y - half_h * 0.45),
-                Pos2::new(center.x + dx + 0.7, center.y + half_h * 0.45),
-                Pos2::new(center.x + dx - 0.6, center.y + half_h),
+    let pct = (volume.clamp(0.0, 1.0) * 100.0).round() as u32;
+    if pct == 0 {
+        ui.painter().line_segment(
+            [
+                Pos2::new(center.x + 2.8, center.y - 3.2),
+                Pos2::new(center.x + 7.2, center.y + 3.2),
             ],
-            Stroke::new(1.3_f32, color),
-        ));
-    };
-    draw_arc(3.4, 2.8);
-    draw_arc(5.6, 5.0);
+            Stroke::new(1.4_f32, color),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(center.x + 7.2, center.y - 3.2),
+                Pos2::new(center.x + 2.8, center.y + 3.2),
+            ],
+            Stroke::new(1.4_f32, color),
+        );
+    } else {
+        let draw_arc = |dx: f32, half_h: f32| {
+            ui.painter().add(egui::Shape::line(
+                vec![
+                    Pos2::new(center.x + dx - 0.6, center.y - half_h),
+                    Pos2::new(center.x + dx + 0.6, center.y - half_h * 0.45),
+                    Pos2::new(center.x + dx + 0.6, center.y + half_h * 0.45),
+                    Pos2::new(center.x + dx - 0.6, center.y + half_h),
+                ],
+                Stroke::new(1.25_f32, color),
+            ));
+        };
+        draw_arc(2.8, 2.5);
+        if pct >= 34 {
+            draw_arc(4.8, 4.3);
+        }
+        if pct >= 67 {
+            draw_arc(6.8, 6.0);
+        }
+    }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.clicked()
+    (resp.clicked(), rect, resp.hovered())
 }

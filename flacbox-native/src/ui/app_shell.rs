@@ -83,7 +83,7 @@ pub struct FlacBoxApp {
     search: String,
     focus_search_next: bool,
     sidebar_hover_t: f32,
-    sidebar_grace_until: Option<std::time::Instant>,
+    sidebar_last_active: Option<std::time::Instant>,
     sidebar_search_focused: bool,
     shuffle: bool,
     repeat: String,
@@ -164,7 +164,7 @@ impl FlacBoxApp {
             search: String::new(),
             focus_search_next: false,
             sidebar_hover_t: 0.0,
-            sidebar_grace_until: None,
+            sidebar_last_active: None,
             sidebar_search_focused: false,
             shuffle: false,
             repeat: "off".to_string(),
@@ -211,7 +211,10 @@ impl FlacBoxApp {
         self.current_path = Some(path.to_string());
         let _ = self.audio.open(path.to_string(), Some(0), autoplay);
         self.persisted.last_path = Some(path.to_string());
-        let _ = save_state(&self.persisted);
+        let st = self.persisted.clone();
+        std::thread::spawn(move || {
+            let _ = save_state(&st);
+        });
         self.sync_media_metadata(autoplay);
     }
 
@@ -739,24 +742,33 @@ impl eframe::App for FlacBoxApp {
         let mut view_action = None;
 
         // Edge-hover & search-focus state machine for auto-hiding floating glass sidebar
-        let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
-        let raw_hover = self.sidebar_search_focused
-            || pointer_pos.is_some_and(|p| {
-                p.x <= 16.0 || (self.sidebar_hover_t > 0.01 && p.x <= 248.0)
-            });
+        let screen = ctx.screen_rect();
+        let card_y = 24.0;
+        let card_h = (screen.height() - 120.0).max(260.0);
+        let pointer_pos = ctx.input(|i| i.pointer.latest_pos());
+        let in_zone = pointer_pos.is_some_and(|pos| {
+            pos.x <= 18.0
+                || (self.sidebar_hover_t > 0.01
+                    && pos.x <= 246.0
+                    && pos.y >= card_y
+                    && pos.y <= card_y + card_h)
+        });
         let now = std::time::Instant::now();
-        if raw_hover {
-            self.sidebar_grace_until = Some(now + Duration::from_millis(150));
+        if in_zone || self.sidebar_search_focused {
+            self.sidebar_last_active = Some(now);
         }
-        let target_open =
-            raw_hover || self.sidebar_grace_until.is_some_and(|until| now < until);
-        if !raw_hover && target_open {
+        let target_open = self.sidebar_search_focused
+            || in_zone
+            || self
+                .sidebar_last_active
+                .is_some_and(|t0| now.duration_since(t0) < Duration::from_millis(240));
+        if !in_zone && !self.sidebar_search_focused && target_open {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if !target_open {
-            self.sidebar_grace_until = None;
+            self.sidebar_last_active = None;
         }
         let sidebar_t = ctx.animate_bool_with_time(
-            egui::Id::new("floating_sidebar_open"),
+            egui::Id::new("floating_sidebar_anim"),
             target_open,
             0.22,
         );
@@ -1010,7 +1022,7 @@ impl eframe::App for FlacBoxApp {
         // 5b. Auto-Hiding Floating Curved Glass Sidebar Overlay (Order::Foreground)
         if sidebar_t > 0.001 {
             let screen = ctx.screen_rect();
-            let eased = sidebar_t * sidebar_t * (3.0 - 2.0 * sidebar_t);
+            let eased = 1.0 - (1.0 - sidebar_t).powi(3);
             let card_x = -236.0 + (16.0 - (-236.0)) * eased;
             let card_y = 24.0;
             let card_w = 216.0;

@@ -193,7 +193,15 @@ impl AudioEngine {
                             while let Ok(more) = cmd_rx.try_recv() {
                                 pending.push(more);
                             }
-                            for cmd in pending {
+                            let last_open_idx = pending
+                                .iter()
+                                .rposition(|c| matches!(c, AudioCmd::Open { .. }));
+                            for (idx, cmd) in pending.into_iter().enumerate() {
+                                if matches!(cmd, AudioCmd::Open { .. })
+                                    && last_open_idx.is_some_and(|last| idx < last)
+                                {
+                                    continue;
+                                }
                                 Self::handle_cmd(&mut inner, cmd, &cache_bg);
                             }
                         }
@@ -374,7 +382,7 @@ impl AudioEngine {
                 let path = inner.path.as_ref().map(|p| p.to_string_lossy().to_string());
                 let was_playing = inner.playing;
                 let pos = inner.position_ms;
-                inner.session = None;
+                inner.session.take().map(|old| std::thread::spawn(move || drop(old)));
                 inner.device_name = name;
                 inner.playing = false;
                 inner.ended = false;
@@ -396,7 +404,9 @@ impl AudioEngine {
         let path_buf = PathBuf::from(&path);
         let seek = seek_ms.unwrap_or(0);
         inner.generation += 1;
-        inner.session = None;
+        if let Some(old) = inner.session.take() {
+            std::thread::spawn(move || drop(old));
+        }
         inner.path = Some(path_buf.clone());
         inner.duration_ms = None;
         inner.position_ms = seek;

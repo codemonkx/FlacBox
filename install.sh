@@ -39,11 +39,12 @@ cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Name=FlacBox
 Comment=Pure-Rust Bit-Perfect Audio Player
-Exec=flacbox %U
+Exec=$INSTALL_BIN %U
 Icon=flacbox
 Type=Application
 Categories=AudioVideo;Audio;Player;
 StartupWMClass=flacbox
+StartupNotify=false
 EOF
 
 if command -v update-desktop-database >/dev/null 2>&1; then

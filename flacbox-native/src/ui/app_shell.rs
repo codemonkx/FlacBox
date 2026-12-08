@@ -83,6 +83,7 @@ pub struct FlacBoxApp {
     search: String,
     focus_search_next: bool,
     sidebar_hover_t: f32,
+    sidebar_grace_until: Option<std::time::Instant>,
     sidebar_search_focused: bool,
     shuffle: bool,
     repeat: String,
@@ -163,6 +164,7 @@ impl FlacBoxApp {
             search: String::new(),
             focus_search_next: false,
             sidebar_hover_t: 0.0,
+            sidebar_grace_until: None,
             sidebar_search_focused: false,
             shuffle: false,
             repeat: "off".to_string(),
@@ -738,22 +740,27 @@ impl eframe::App for FlacBoxApp {
 
         // Edge-hover & search-focus state machine for auto-hiding floating glass sidebar
         let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
-        let reveal_sidebar = self.sidebar_search_focused
+        let raw_hover = self.sidebar_search_focused
             || pointer_pos.is_some_and(|p| {
-                p.x <= 16.0 || (self.sidebar_hover_t > 0.02 && p.x <= 246.0)
+                p.x <= 16.0 || (self.sidebar_hover_t > 0.01 && p.x <= 248.0)
             });
-        let sidebar_target = if reveal_sidebar { 1.0 } else { 0.0 };
-        if (self.sidebar_hover_t - sidebar_target).abs() > 0.001 {
-            let dt = ctx.input(|i| i.unstable_dt).min(1.0 / 60.0);
-            if reveal_sidebar {
-                self.sidebar_hover_t = (self.sidebar_hover_t + dt / 0.24).min(1.0);
-            } else {
-                self.sidebar_hover_t = (self.sidebar_hover_t - dt / 0.24).max(0.0);
-            }
-            ctx.request_repaint();
-        } else {
-            self.sidebar_hover_t = sidebar_target;
+        let now = std::time::Instant::now();
+        if raw_hover {
+            self.sidebar_grace_until = Some(now + Duration::from_millis(150));
         }
+        let target_open =
+            raw_hover || self.sidebar_grace_until.is_some_and(|until| now < until);
+        if !raw_hover && target_open {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if !target_open {
+            self.sidebar_grace_until = None;
+        }
+        let sidebar_t = ctx.animate_bool_with_time(
+            egui::Id::new("floating_sidebar_open"),
+            target_open,
+            0.22,
+        );
+        self.sidebar_hover_t = sidebar_t;
 
         // 1. Full-Bleed CentralPanel spanning 100% of viewport width (x = 0.0 .. screen_width)
         egui::CentralPanel::default()
@@ -1001,11 +1008,10 @@ impl eframe::App for FlacBoxApp {
         );
 
         // 5b. Auto-Hiding Floating Curved Glass Sidebar Overlay (Order::Foreground)
-        if self.sidebar_hover_t > 0.001 {
+        if sidebar_t > 0.001 {
             let screen = ctx.screen_rect();
-            let t = self.sidebar_hover_t.clamp(0.0, 1.0);
-            let eased = 1.0 - (1.0 - t).powi(3);
-            let card_x = -240.0 + (16.0 - (-240.0)) * eased;
+            let eased = sidebar_t * sidebar_t * (3.0 - 2.0 * sidebar_t);
+            let card_x = -236.0 + (16.0 - (-236.0)) * eased;
             let card_y = 24.0;
             let card_w = 216.0;
             let card_h = (screen.height() - 120.0).max(260.0);
@@ -1014,15 +1020,24 @@ impl eframe::App for FlacBoxApp {
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::Pos2::new(card_x, card_y))
                 .show(ctx, |ui| {
+                    ui.set_opacity(eased);
                     Frame::new()
-                        .fill(egui::Color32::from_rgba_unmultiplied(22, 22, 26, 242))
-                        .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(26)))
+                        .fill(egui::Color32::from_rgba_unmultiplied(
+                            22,
+                            22,
+                            26,
+                            (242.0 * eased).round() as u8,
+                        ))
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            egui::Color32::from_white_alpha((26.0 * eased).round() as u8),
+                        ))
                         .corner_radius(egui::CornerRadius::same(22))
                         .shadow(egui::Shadow {
                             offset: [0, 8],
                             blur: 24,
                             spread: 0,
-                            color: egui::Color32::from_black_alpha(145),
+                            color: egui::Color32::from_black_alpha((145.0 * eased).round() as u8),
                         })
                         .inner_margin(Margin::same(14))
                         .show(ui, |ui| {

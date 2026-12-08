@@ -1,6 +1,7 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Order, Pos2, Rect, RichText, Sense, Stroke};
 
 use crate::audio::AudioSnapshot;
+use crate::bitperfect::OutputMode;
 use crate::library_store::ScannedTrack;
 
 use super::{
@@ -48,9 +49,13 @@ pub fn render_transport_bar(
 
     let fav_id = egui::Id::new("floating_pill_favorite");
     let vol_pop_id = egui::Id::new("floating_pill_vol_open");
+    let sig_pop_id = egui::Id::new("floating_pill_signal_open");
     let mut favorited = ctx.data_mut(|d| d.get_temp::<bool>(fav_id).unwrap_or(false));
     let mut vol_open = ctx.data_mut(|d| d.get_temp::<bool>(vol_pop_id).unwrap_or(false));
+    let mut sig_open = ctx.data_mut(|d| d.get_temp::<bool>(sig_pop_id).unwrap_or(false));
     let mut vol_anchor_center = Pos2::ZERO;
+    let mut sig_anchor_center = Pos2::ZERO;
+    let mut sig_btn_rect = Rect::NOTHING;
     let mut vol_btn_rect = Rect::NOTHING;
     let mut vol_hovered = false;
     let mut actual_pill_rect = Rect::NOTHING;
@@ -198,8 +203,22 @@ pub fn render_transport_bar(
             let text_top = center_rect.min.y + 2.0;
 
             if let Some(track) = current {
-                let title_rect =
-                    Rect::from_min_size(Pos2::new(text_left, text_top), egui::vec2(text_w - 22.0, 16.0));
+                let badge_label = match (snap.bit_depth, snap.sample_rate) {
+                    (Some(bits), Some(sr)) => {
+                        let khz = if sr % 1000 == 0 {
+                            format!("{}", sr / 1000)
+                        } else {
+                            format!("{:.1}", sr as f32 / 1000.0)
+                        };
+                        format!("{bits}-bit · {khz}kHz")
+                    }
+                    _ => "Lossless".to_string(),
+                };
+                let badge_w = (badge_label.chars().count() as f32 * 5.6 + 14.0).clamp(56.0, 114.0);
+                let title_rect = Rect::from_min_size(
+                    Pos2::new(text_left, text_top),
+                    egui::vec2((text_w - badge_w - 8.0).max(40.0), 16.0),
+                );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(title_rect), |ui| {
                     ui.add(
                         egui::Label::new(
@@ -211,11 +230,59 @@ pub fn render_transport_bar(
                         .truncate(),
                     );
                 });
-                // Subtle Lossless waveform badge at top-right of title row
-                paint_tiny_lossless_wave(
-                    ui.painter(),
-                    Pos2::new(center_rect.max.x - 10.0, text_top + 8.0),
+
+                let badge_rect = Rect::from_min_size(
+                    Pos2::new(center_rect.max.x - badge_w, text_top),
+                    egui::vec2(badge_w, 16.0),
                 );
+                let badge_resp =
+                    ui.interact(badge_rect, ui.id().with("pill_lossless_badge"), Sense::click());
+                sig_btn_rect = badge_rect;
+                sig_anchor_center = badge_rect.center();
+                let bp_active = snap.bit_perfect && snap.output_mode != OutputMode::Shared;
+                let badge_fill = if sig_open || badge_resp.hovered() {
+                    Color32::from_white_alpha(30)
+                } else {
+                    Color32::from_white_alpha(15)
+                };
+                ui.painter()
+                    .rect_filled(badge_rect, CornerRadius::same(8), badge_fill);
+                ui.painter().rect_stroke(
+                    badge_rect,
+                    CornerRadius::same(8),
+                    Stroke::new(
+                        0.8_f32,
+                        if bp_active {
+                            Color32::from_rgba_unmultiplied(52, 211, 153, 95)
+                        } else {
+                            Color32::from_white_alpha(28)
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    badge_rect.center(),
+                    Align2::CENTER_CENTER,
+                    &badge_label,
+                    egui::FontId::proportional(9.5),
+                    if bp_active {
+                        Color32::from_rgb(167, 243, 208)
+                    } else {
+                        Color32::from_white_alpha(200)
+                    },
+                );
+                if badge_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if badge_resp.clicked() {
+                    sig_open = !sig_open;
+                    ctx.data_mut(|d| {
+                        d.insert_temp(sig_pop_id, sig_open);
+                        if sig_open {
+                            d.insert_temp(vol_pop_id, false);
+                        }
+                    });
+                }
 
                 let artist_rect = Rect::from_min_size(
                     Pos2::new(text_left, text_top + 16.0),
@@ -303,6 +370,132 @@ pub fn render_transport_bar(
             }
             });
         });
+
+    // Signal-Path Telemetry Popover above the lossless badge
+    if sig_open && current.is_some() && sig_btn_rect != Rect::NOTHING {
+        let pop_w = 296.0_f32;
+        let pop_h = 104.0_f32;
+        let pop_rect = Rect::from_min_size(
+            Pos2::new(
+                (sig_anchor_center.x - pop_w * 0.5)
+                    .clamp(content_rect.min.x + 12.0, content_rect.max.x - pop_w - 12.0),
+                actual_pill_rect.min.y - pop_h - 10.0,
+            ),
+            egui::vec2(pop_w, pop_h),
+        );
+        egui::Area::new(egui::Id::new("floating_signal_path_popover"))
+            .order(Order::Foreground)
+            .fixed_pos(pop_rect.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(pop_rect.size());
+                ui.set_max_size(pop_rect.size());
+                ui.painter().rect_filled(
+                    pop_rect,
+                    CornerRadius::same(16),
+                    Color32::from_rgba_unmultiplied(24, 24, 30, 244),
+                );
+                ui.painter().rect_stroke(
+                    pop_rect,
+                    CornerRadius::same(16),
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+                    egui::StrokeKind::Inside,
+                );
+                let codec = snap
+                    .codec
+                    .as_deref()
+                    .or_else(|| current.map(|t| t.codec.as_str()))
+                    .unwrap_or("PCM");
+                let bits_str = snap
+                    .bit_depth
+                    .map(|b| format!("{b}-bit"))
+                    .unwrap_or_else(|| "Lossless".to_string());
+                let sr_str = snap
+                    .sample_rate
+                    .map(|sr| format!("{:.1} kHz", sr as f32 / 1000.0))
+                    .unwrap_or_else(|| "Native".to_string());
+                let ch_str = match snap.channels {
+                    Some(1) => "Mono",
+                    Some(2) | None => "Stereo",
+                    Some(_) => "Multi-Ch",
+                };
+                let dev_name = snap.device.as_deref().unwrap_or("Default Hardware");
+                let out_str = match snap.output_mode {
+                    OutputMode::AlsaDirect => format!("ALSA Direct Hardware ({dev_name})"),
+                    OutputMode::PipeWireRateMatched => {
+                        format!("PipeWire Rate-Matched ({dev_name})")
+                    }
+                    OutputMode::WasapiExclusive => format!("WASAPI Exclusive ({dev_name})"),
+                    OutputMode::Shared => format!("System Mixer ({dev_name})"),
+                };
+                let is_bp = snap.bit_perfect && snap.output_mode != OutputMode::Shared;
+
+                let inner = pop_rect.shrink2(egui::vec2(14.0, 12.0));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    ui.label(
+                        RichText::new("SIGNAL PATH")
+                            .size(10.0)
+                            .strong()
+                            .color(Color32::from_white_alpha(130)),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Source:")
+                                .size(11.5)
+                                .color(Color32::from_white_alpha(140)),
+                        );
+                        ui.label(
+                            RichText::new(format!("{codec} · {bits_str} / {sr_str} · {ch_str}"))
+                                .size(11.5)
+                                .color(Color32::WHITE),
+                        );
+                    });
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Output:")
+                                .size(11.5)
+                                .color(Color32::from_white_alpha(140)),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(out_str).size(11.5).color(Color32::WHITE),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    ui.add_space(5.0);
+                    ui.horizontal(|ui| {
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 14.0), Sense::hover());
+                        let dot_col = if is_bp {
+                            Color32::from_rgb(52, 211, 153)
+                        } else {
+                            Color32::from_rgb(250, 45, 72)
+                        };
+                        ui.painter()
+                            .circle_filled(dot_rect.center(), 3.5, dot_col);
+                        ui.label(
+                            RichText::new(if is_bp {
+                                "Bit-Perfect Direct Output"
+                            } else {
+                                "Resampled via System Mixer"
+                            })
+                            .size(11.5)
+                            .strong()
+                            .color(dot_col),
+                        );
+                    });
+                });
+            });
+        if ctx.input(|i| i.pointer.any_click()) {
+            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
+                if !pop_rect.contains(p) && !sig_btn_rect.expand(4.0).contains(p) {
+                    ctx.data_mut(|d| d.insert_temp(sig_pop_id, false));
+                }
+            }
+        }
+    }
 
     // Floating glass volume popover above the volume icon
     if vol_open {

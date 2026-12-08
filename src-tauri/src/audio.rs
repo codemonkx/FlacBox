@@ -10,7 +10,10 @@ use lofty::probe::Probe;
 use lofty::tag::ItemKey;
 use serde::Serialize;
 
-use crate::bitperfect::{list_output_devices, BitPerfectSession, OutputMode};
+use crate::bitperfect::{
+    list_output_devices, BitPerfectSession, GaplessNext, OutputMode, StreamFormat,
+    SymphoniaTrackDecoder,
+};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +32,8 @@ pub struct AudioSnapshot {
     pub output_mode: OutputMode,
     pub sample_rate: Option<u32>,
     pub bit_depth: Option<u16>,
+    pub channels: Option<u16>,
+    pub codec: Option<String>,
     pub underruns: u64,
 }
 
@@ -47,6 +52,10 @@ struct Inner {
     use_album_gain: bool,
     bit_perfect: bool,
     output_mode: OutputMode,
+    prepared_next_path: Option<String>,
+    prepared_ready: Arc<Mutex<Option<(String, GaplessNext, StreamFormat)>>>,
+    gapless_queued_for: Option<String>,
+    gapless_transition: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -127,12 +136,14 @@ enum AudioCmd {
         mode: Option<OutputMode>,
     },
     SetDevice(Option<String>),
+    PrepareNext(Option<String>),
 }
 
 #[derive(Clone)]
 pub struct AudioEngine {
     cmd_tx: mpsc::Sender<AudioCmd>,
     snapshot_cache: Arc<Mutex<AudioSnapshot>>,
+    gapless_transition: Arc<Mutex<Option<String>>>,
 }
 
 impl AudioEngine {
@@ -159,12 +170,16 @@ impl AudioEngine {
             output_mode: default_mode,
             sample_rate: None,
             bit_depth: None,
+            channels: None,
+            codec: None,
             underruns: 0,
         };
 
         let snapshot_cache = Arc::new(Mutex::new(initial_snapshot));
+        let gapless_transition = Arc::new(Mutex::new(None));
         let (cmd_tx, cmd_rx) = mpsc::channel::<AudioCmd>();
         let cache_bg = Arc::clone(&snapshot_cache);
+        let gapless_bg = Arc::clone(&gapless_transition);
 
         std::thread::Builder::new()
             .name("flacbox-audio-worker".to_string())
@@ -184,6 +199,10 @@ impl AudioEngine {
                     use_album_gain: false,
                     bit_perfect: true,
                     output_mode: default_mode,
+                    prepared_next_path: None,
+                    prepared_ready: Arc::new(Mutex::new(None)),
+                    gapless_queued_for: None,
+                    gapless_transition: gapless_bg,
                 };
 
                 loop {
@@ -219,6 +238,7 @@ impl AudioEngine {
         Self {
             cmd_tx,
             snapshot_cache,
+            gapless_transition,
         }
     }
 
@@ -239,7 +259,45 @@ impl AudioEngine {
     }
 
     fn sync_position(inner: &mut Inner) {
-        if let Some(session) = &inner.session {
+        if inner.gapless_queued_for != inner.prepared_next_path {
+            if let Some(target) = inner.prepared_next_path.as_deref() {
+                let ready = inner
+                    .prepared_ready
+                    .lock()
+                    .ok()
+                    .and_then(|mut g| {
+                        if g.as_ref().is_some_and(|(p, _, _)| p == target) {
+                            g.take()
+                        } else {
+                            None
+                        }
+                    });
+                if let Some((path, next, fmt)) = ready {
+                    if let Some(session) = &inner.session {
+                        if session.matches_hardware(
+                            fmt,
+                            inner.output_mode,
+                            inner.device_name.as_deref(),
+                        ) {
+                            session.queue_gapless(next);
+                            inner.gapless_queued_for = Some(path);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(session) = inner.session.as_mut() {
+            if let Some(boundary) = session.take_gapless_if_reached() {
+                let new_path = boundary.path.to_string_lossy().to_string();
+                inner.path = Some(boundary.path);
+                inner.duration_ms = boundary.duration_ms;
+                inner.replay_gain = ReplayGain::from_file(&new_path);
+                inner.prepared_next_path = None;
+                inner.gapless_queued_for = None;
+                if let Ok(mut g) = inner.gapless_transition.lock() {
+                    *g = Some(new_path);
+                }
+            }
             inner.position_ms = session.position_ms();
             if session.is_ended() {
                 inner.playing = false;
@@ -253,14 +311,20 @@ impl AudioEngine {
 
     fn snapshot_locked(inner: &mut Inner) -> AudioSnapshot {
         Self::sync_position(inner);
-        let (sample_rate, bit_depth, underruns) = match &inner.session {
+        let (sample_rate, bit_depth, channels, underruns) = match &inner.session {
             Some(s) => (
                 Some(s.format.sample_rate),
                 Some(s.format.bits_per_sample),
+                Some(s.format.channels),
                 s.underruns(),
             ),
-            None => (None, None, 0),
+            None => (None, None, None, 0),
         };
+        let codec = inner.path.as_ref().and_then(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_uppercase())
+        });
         AudioSnapshot {
             path: inner.path.as_ref().map(|p| p.to_string_lossy().to_string()),
             playing: inner.playing,
@@ -276,6 +340,8 @@ impl AudioEngine {
             output_mode: inner.output_mode,
             sample_rate,
             bit_depth,
+            channels,
+            codec,
             underruns,
         }
     }
@@ -391,6 +457,66 @@ impl AudioEngine {
                     Self::open_on_worker(inner, p, Some(pos), was_playing, cache);
                 }
             }
+            AudioCmd::PrepareNext(next_opt) => {
+                match next_opt {
+                    None => {
+                        inner.prepared_next_path = None;
+                        inner.gapless_queued_for = None;
+                        if let Ok(mut g) = inner.prepared_ready.lock() {
+                            *g = None;
+                        }
+                        if let Some(session) = &inner.session {
+                            session.clear_gapless();
+                        }
+                    }
+                    Some(next_path) => {
+                        if inner.prepared_next_path.as_deref() == Some(next_path.as_str()) {
+                            return;
+                        }
+                        inner.prepared_next_path = Some(next_path.clone());
+                        inner.gapless_queued_for = None;
+                        if let Ok(mut g) = inner.prepared_ready.lock() {
+                            *g = None;
+                        }
+                        let ready_slot = Arc::clone(&inner.prepared_ready);
+                        std::thread::Builder::new()
+                            .name("flacbox-predecode".to_string())
+                            .spawn(move || {
+                                let pb = PathBuf::from(&next_path);
+                                let Ok(mut decoder) = SymphoniaTrackDecoder::open(&pb) else {
+                                    return;
+                                };
+                                let fmt = decoder.spec();
+                                let duration_ms = decoder.duration_ms();
+                                let target_samples =
+                                    ((fmt.sample_rate as usize) * (fmt.channels as usize) / 4)
+                                        .max(8192);
+                                let mut predecoded = Vec::with_capacity(target_samples);
+                                let mut pkt = Vec::with_capacity(4096);
+                                while predecoded.len() < target_samples {
+                                    pkt.clear();
+                                    match decoder.decode_next_f32(&mut pkt) {
+                                        Ok(true) => predecoded.extend_from_slice(&pkt),
+                                        _ => break,
+                                    }
+                                }
+                                if let Ok(mut g) = ready_slot.lock() {
+                                    *g = Some((
+                                        next_path,
+                                        GaplessNext {
+                                            path: pb,
+                                            decoder,
+                                            predecoded,
+                                            duration_ms,
+                                        },
+                                        fmt,
+                                    ));
+                                }
+                            })
+                            .ok();
+                    }
+                }
+            }
         }
     }
 
@@ -404,6 +530,14 @@ impl AudioEngine {
         let path_buf = PathBuf::from(&path);
         let seek = seek_ms.unwrap_or(0);
         inner.generation += 1;
+        inner.prepared_next_path = None;
+        inner.gapless_queued_for = None;
+        if let Ok(mut g) = inner.prepared_ready.lock() {
+            *g = None;
+        }
+        if let Ok(mut g) = inner.gapless_transition.lock() {
+            *g = None;
+        }
         if let Some(old) = inner.session.take() {
             std::thread::spawn(move || drop(old));
         }
@@ -504,5 +638,16 @@ impl AudioEngine {
     pub fn set_device(&self, name: Option<String>) -> Result<AudioSnapshot, String> {
         let _ = self.cmd_tx.send(AudioCmd::SetDevice(name));
         Ok(self.snapshot())
+    }
+
+    pub fn prepare_next(&self, path: Option<String>) {
+        let _ = self.cmd_tx.send(AudioCmd::PrepareNext(path));
+    }
+
+    pub fn take_gapless_transition(&self) -> Option<String> {
+        self.gapless_transition
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
     }
 }

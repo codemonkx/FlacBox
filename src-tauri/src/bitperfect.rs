@@ -247,6 +247,7 @@ pub struct SharedAtomics {
     pub played_frames: AtomicU64,
     pub anchor_frames: AtomicU64,
     pub underruns: AtomicU64,
+    pub gapless_boundary: std::sync::Mutex<Option<GaplessBoundary>>,
 }
 
 impl SharedAtomics {
@@ -262,6 +263,7 @@ impl SharedAtomics {
             played_frames: AtomicU64::new(0),
             anchor_frames: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            gapless_boundary: std::sync::Mutex::new(None),
         }
     }
 
@@ -274,8 +276,25 @@ impl SharedAtomics {
     }
 }
 
+pub struct GaplessNext {
+    pub path: PathBuf,
+    pub decoder: SymphoniaTrackDecoder,
+    pub predecoded: Vec<f32>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GaplessBoundary {
+    pub path: PathBuf,
+    pub boundary_frames: u64,
+    pub duration_ms: Option<u64>,
+    pub format: StreamFormat,
+}
+
 enum DecoderCmd {
     Seek(u64, mpsc::Sender<Result<u64, String>>),
+    QueueGapless(GaplessNext),
+    ClearGapless,
     Stop,
 }
 
@@ -455,6 +474,32 @@ impl BitPerfectSession {
             && self.mode == mode
             && self.device_name.as_deref() == device
     }
+
+    pub fn queue_gapless(&self, next: GaplessNext) {
+        let _ = self.cmd_tx.send(DecoderCmd::QueueGapless(next));
+    }
+
+    pub fn clear_gapless(&self) {
+        let _ = self.cmd_tx.send(DecoderCmd::ClearGapless);
+    }
+
+    pub fn take_gapless_if_reached(&mut self) -> Option<GaplessBoundary> {
+        let played = self.atomics.played_frames.load(Ordering::Acquire);
+        let mut guard = self.atomics.gapless_boundary.lock().ok()?;
+        let reached = guard.as_ref().is_some_and(|b| played >= b.boundary_frames);
+        if !reached {
+            return None;
+        }
+        let b = guard.take()?;
+        drop(guard);
+        self.duration_ms = b.duration_ms;
+        self.format = b.format;
+        self.atomics.anchor_frames.store(0, Ordering::Release);
+        self.atomics
+            .played_frames
+            .fetch_sub(b.boundary_frames, Ordering::AcqRel);
+        Some(b)
+    }
 }
 
 impl Drop for BitPerfectSession {
@@ -476,6 +521,8 @@ fn run_decoder_loop(
 ) {
     let mut scratch: Vec<f32> = Vec::with_capacity(8192);
     let mut offset = 0usize;
+    let mut pending_next: Option<GaplessNext> = None;
+    let mut frames_written_since_anchor: u64 = 0;
 
     loop {
         if atomics.stop.load(Ordering::Acquire) {
@@ -485,7 +532,21 @@ fn run_decoder_loop(
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 DecoderCmd::Stop => return,
+                DecoderCmd::QueueGapless(next) => {
+                    pending_next = Some(next);
+                }
+                DecoderCmd::ClearGapless => {
+                    pending_next = None;
+                    if let Ok(mut g) = atomics.gapless_boundary.lock() {
+                        *g = None;
+                    }
+                }
                 DecoderCmd::Seek(target_ms, reply) => {
+                    pending_next = None;
+                    frames_written_since_anchor = 0;
+                    if let Ok(mut g) = atomics.gapless_boundary.lock() {
+                        *g = None;
+                    }
                     let was_playing = atomics.playing.swap(false, Ordering::AcqRel);
                     atomics.drain_ring.store(true, Ordering::Release);
                     let deadline = Instant::now() + Duration::from_millis(40);
@@ -523,6 +584,23 @@ fn run_decoder_loop(
             match decoder.decode_next_f32(&mut scratch) {
                 Ok(true) => {}
                 Ok(false) => {
+                    if let Some(next) = pending_next.take() {
+                        let next_fmt = next.decoder.spec();
+                        let boundary = frames_written_since_anchor;
+                        frames_written_since_anchor = 0;
+                        decoder = next.decoder;
+                        scratch = next.predecoded;
+                        offset = 0;
+                        if let Ok(mut g) = atomics.gapless_boundary.lock() {
+                            *g = Some(GaplessBoundary {
+                                path: next.path,
+                                boundary_frames: boundary,
+                                duration_ms: next.duration_ms,
+                                format: next_fmt,
+                            });
+                        }
+                        continue;
+                    }
                     atomics.decoder_eof.store(true, Ordering::Release);
                     continue;
                 }
@@ -561,6 +639,7 @@ fn run_decoder_loop(
                 }
                 chunk.commit_all();
                 offset += to_write;
+                frames_written_since_anchor += (to_write / format.channels.max(1) as usize) as u64;
             }
         }
     }

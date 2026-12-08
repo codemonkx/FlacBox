@@ -112,6 +112,7 @@ pub struct FlacBoxApp {
     was_playing: bool,
     library_loaded: bool,
     pending_open_files: Vec<String>,
+    last_prepared_pair: Option<(String, String)>,
     persisted: PersistedState,
     ipc_rx: mpsc::Receiver<IpcCmd>,
     bg_tx: mpsc::Sender<BgEvent>,
@@ -256,6 +257,7 @@ impl FlacBoxApp {
             was_playing: false,
             library_loaded: false,
             pending_open_files: initial_files,
+            last_prepared_pair: None,
             persisted: PersistedState::default(),
             ipc_rx,
             bg_tx,
@@ -287,6 +289,7 @@ impl FlacBoxApp {
             }
         }
         self.current_path = Some(path.to_string());
+        self.last_prepared_pair = None;
         let _ = self.audio.open(path.to_string(), Some(0), autoplay);
         self.persisted.last_path = Some(path.to_string());
         let st = self.persisted.clone();
@@ -483,6 +486,24 @@ impl FlacBoxApp {
             }
         } else {
             self.lyrics_transition = target;
+        }
+    }
+
+    fn next_track_path(&self) -> Option<String> {
+        if self.repeat == "one" {
+            return self.current_path.clone();
+        }
+        if let Some(next) = self.queue.first() {
+            return Some(next.clone());
+        }
+        let cur = self.current_path.as_deref()?;
+        let pos = self.tracks.iter().position(|t| t.path == cur)?;
+        if pos + 1 < self.tracks.len() {
+            Some(self.tracks[pos + 1].path.clone())
+        } else if (self.repeat == "all" || self.autoplay) && !self.tracks.is_empty() {
+            Some(self.tracks[0].path.clone())
+        } else {
+            None
         }
     }
 
@@ -1009,7 +1030,39 @@ impl eframe::App for FlacBoxApp {
         self.tick_album_detail_transition(ctx);
         self.handle_edge_resize(ctx, focus_stable);
 
-        let snap = self.audio.snapshot();
+        let mut snap = self.audio.snapshot();
+        if let Some(new_path) = self.audio.take_gapless_transition() {
+            if let Some(prev) = self.current_path.take() {
+                if prev != new_path {
+                    self.history.insert(0, prev);
+                    self.history.truncate(30);
+                }
+            }
+            if self.queue.first().is_some_and(|q| q == &new_path) {
+                self.queue.remove(0);
+            }
+            self.current_path = Some(new_path.clone());
+            self.persisted.last_path = Some(new_path);
+            self.last_prepared_pair = None;
+            self.sync_active_cover(ctx);
+            snap = self.audio.snapshot();
+        }
+        if snap.playing {
+            let dur = snap
+                .duration_ms
+                .or_else(|| self.current_track().map(|t| t.duration_ms))
+                .unwrap_or(0);
+            if dur > 0 && dur.saturating_sub(snap.position_ms) <= 3_000 {
+                if let (Some(cur), Some(next_p)) =
+                    (self.current_path.clone(), self.next_track_path())
+                {
+                    if self.last_prepared_pair.as_ref() != Some(&(cur.clone(), next_p.clone())) {
+                        self.audio.prepare_next(Some(next_p.clone()));
+                        self.last_prepared_pair = Some((cur, next_p));
+                    }
+                }
+            }
+        }
         if self.was_playing && !snap.playing {
             self.save_session_async(snap.position_ms);
         }

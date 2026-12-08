@@ -68,8 +68,6 @@ pub struct FlacBoxApp {
     selected_album: Option<String>,
     album_detail_open: bool,
     album_detail_t: f32,
-    album_detail_from: f32,
-    album_detail_start: Option<std::time::Instant>,
     selected_artist: Option<String>,
     lyrics_open: bool,
     lyrics_transition: f32,
@@ -144,8 +142,6 @@ impl FlacBoxApp {
             selected_album: None,
             album_detail_open: false,
             album_detail_t: 0.0,
-            album_detail_from: 0.0,
-            album_detail_start: None,
             selected_artist: None,
             lyrics_open: false,
             lyrics_transition: 0.0,
@@ -230,53 +226,29 @@ impl FlacBoxApp {
 
     fn open_album_detail(&mut self, album: String) {
         self.selected_album = Some(album);
-        if !self.album_detail_open {
-            self.album_detail_open = true;
-            self.album_detail_from = self.album_detail_t;
-            self.album_detail_start = Some(std::time::Instant::now());
-        }
+        self.album_detail_open = true;
     }
 
     fn close_album_detail(&mut self) {
-        if self.album_detail_open {
-            self.album_detail_open = false;
-            self.album_detail_from = self.album_detail_t;
-            self.album_detail_start = Some(std::time::Instant::now());
-        }
+        self.album_detail_open = false;
     }
 
     fn tick_album_detail_transition(&mut self, ctx: &egui::Context) {
         let target = if self.album_detail_open { 1.0 } else { 0.0 };
-        if let Some(start) = self.album_detail_start {
-            let opening = target > 0.5;
-            let duration = if opening { 0.32 } else { 0.26 };
-            let raw = (start.elapsed().as_secs_f32() / duration).clamp(0.0, 1.0);
-            let ease = if opening {
-                1.0 - (1.0 - raw).powi(4)
-            } else if raw < 0.5 {
-                4.0 * raw * raw * raw
+        if (self.album_detail_t - target).abs() > 0.001 {
+            let dt = ctx.input(|i| i.unstable_dt).min(1.0 / 60.0);
+            if self.album_detail_open {
+                self.album_detail_t = (self.album_detail_t + dt / 0.42).min(1.0);
             } else {
-                1.0 - (-2.0 * raw + 2.0).powi(3) / 2.0
-            };
-            self.album_detail_t =
-                self.album_detail_from + (target - self.album_detail_from) * ease;
-            if raw < 1.0 {
-                ctx.request_repaint();
-            } else {
-                self.album_detail_t = target;
-                self.album_detail_start = None;
-                if !self.album_detail_open && self.album_detail_t <= 0.01 {
-                    self.selected_album = None;
-                }
+                self.album_detail_t = (self.album_detail_t - dt / 0.36).max(0.0);
             }
+            ctx.request_repaint();
         } else {
             self.album_detail_t = target;
-            if !self.album_detail_open && self.album_detail_t <= 0.01 {
-                self.selected_album = None;
-            }
         }
-        if self.album_detail_t > 0.0 && self.album_detail_t < 1.0 {
-            ctx.request_repaint();
+        if !self.album_detail_open && self.album_detail_t <= 0.001 {
+            self.album_detail_t = 0.0;
+            self.selected_album = None;
         }
     }
 
@@ -719,18 +691,20 @@ impl eframe::App for FlacBoxApp {
                     view_action = render_welcome(ui);
                 } else {
                     let cur_path = self.current_path.as_deref();
+                    let t = self.album_detail_t.clamp(0.0, 1.0);
+                    let eased = t * t * (3.0 - 2.0 * t);
                     let dialog_active = self.selected_album.is_some()
-                        && (self.album_detail_open || self.album_detail_t > 0.01);
+                        && (self.album_detail_open || self.album_detail_t > 0.001);
                     let panel_rect = ui.available_rect_before_wrap();
                     view_action = match self.active_view {
                         NavView::Recent => {
                             if dialog_active {
-                                if self.album_detail_t < 0.995 {
+                                if eased < 0.995 {
                                     ui.allocate_new_ui(
                                         egui::UiBuilder::new().max_rect(panel_rect),
                                         |ui| {
                                             ui.disable();
-                                            ui.set_opacity(1.0 - self.album_detail_t);
+                                            ui.set_opacity(1.0 - eased);
                                             let _ = render_recently_added(
                                                 ui,
                                                 ctx,
@@ -756,12 +730,12 @@ impl eframe::App for FlacBoxApp {
                         }
                         NavView::Albums => {
                             if dialog_active {
-                                if self.album_detail_t < 0.995 {
+                                if eased < 0.995 {
                                     ui.allocate_new_ui(
                                         egui::UiBuilder::new().max_rect(panel_rect),
                                         |ui| {
                                             ui.disable();
-                                            ui.set_opacity(1.0 - self.album_detail_t);
+                                            ui.set_opacity(1.0 - eased);
                                             let _ = render_albums_view(
                                                 ui,
                                                 ctx,
@@ -834,7 +808,7 @@ impl eframe::App for FlacBoxApp {
                                             album,
                                             &album_tracks,
                                             cur_path,
-                                            self.album_detail_t,
+                                            eased,
                                             &mut self.covers,
                                         );
                                     },
@@ -967,7 +941,6 @@ impl eframe::App for FlacBoxApp {
                         self.selected_album = None;
                         self.album_detail_open = false;
                         self.album_detail_t = 0.0;
-                        self.album_detail_start = None;
                     }
                     self.active_view = v;
                 }
@@ -1142,6 +1115,11 @@ impl eframe::App for FlacBoxApp {
                     let _ = clear_cover_cache();
                 }
             }
+        }
+
+        let album_target = if self.album_detail_open { 1.0 } else { 0.0 };
+        if (self.album_detail_t - album_target).abs() > 0.001 {
+            ctx.request_repaint();
         }
     }
 }

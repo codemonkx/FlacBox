@@ -297,63 +297,75 @@ pub fn paint_rounded_image(
 
 /// Draw vector/gradient fallback artwork for all 11 ArtVariant styles.
 pub fn paint_art_variant(painter: &egui::Painter, rect: Rect, variant: ArtVariant, rounding: f32) {
+    paint_art_variant_alpha(painter, rect, variant, rounding, 1.0);
+}
+
+pub fn paint_art_variant_alpha(
+    painter: &egui::Painter,
+    rect: Rect,
+    variant: ArtVariant,
+    rounding: f32,
+    alpha: f32,
+) {
     let w = rect.width();
     let h = rect.height();
     let p = |x: f32, y: f32| Pos2::new(rect.min.x + w * x, rect.min.y + h * y);
+    let a = alpha.clamp(0.0, 1.0);
+    let c = |color: Color32| color.gamma_multiply(a);
 
     match variant {
         ArtVariant::Sunset => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x0E, 0x13, 0x24));
-            painter.circle_filled(p(0.48, 0.43), w * 0.31, Color32::from_rgb(0xFF, 0x2D, 0x55));
-            painter.circle_filled(p(0.48, 0.41), w * 0.17, Color32::from_rgb(0x2A, 0x0B, 0x18));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x0E, 0x13, 0x24)));
+            painter.circle_filled(p(0.48, 0.43), w * 0.31, c(Color32::from_rgb(0xFF, 0x2D, 0x55)));
+            painter.circle_filled(p(0.48, 0.41), w * 0.17, c(Color32::from_rgb(0x2A, 0x0B, 0x18)));
         }
         ArtVariant::Blonde => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0xF5, 0xF5, 0xF5));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0xF5, 0xF5, 0xF5)));
             let inner = rect.shrink(w * 0.19);
-            painter.rect_filled(inner, rounding * 0.7, Color32::from_rgb(0x16, 0x3D, 0x34));
-            painter.circle_filled(p(0.50, 0.50), w * 0.19, Color32::from_rgb(0x34, 0xD3, 0x99));
+            painter.rect_filled(inner, rounding * 0.7, c(Color32::from_rgb(0x16, 0x3D, 0x34)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.19, c(Color32::from_rgb(0x34, 0xD3, 0x99)));
         }
         ArtVariant::Currents => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x25, 0x19, 0x3E));
-            painter.circle_filled(p(0.58, 0.60), w * 0.30, Color32::from_rgb(0x5E, 0x5C, 0xE6));
-            painter.circle_filled(p(0.60, 0.62), w * 0.20, Color32::from_rgb(0xBF, 0x5A, 0xF2));
-            painter.circle_filled(p(0.27, 0.30), w * 0.12, Color32::from_rgb(0xFF, 0x37, 0x5F));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x25, 0x19, 0x3E)));
+            painter.circle_filled(p(0.58, 0.60), w * 0.30, c(Color32::from_rgb(0x5E, 0x5C, 0xE6)));
+            painter.circle_filled(p(0.60, 0.62), w * 0.20, c(Color32::from_rgb(0xBF, 0x5A, 0xF2)));
+            painter.circle_filled(p(0.27, 0.30), w * 0.12, c(Color32::from_rgb(0xFF, 0x37, 0x5F)));
         }
         ArtVariant::AfterHours => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x0B, 0x0B, 0x0C));
-            painter.circle_filled(p(0.50, 0.50), w * 0.32, Color32::from_rgb(0xFA, 0x24, 0x3C));
-            painter.circle_filled(p(0.50, 0.50), w * 0.18, Color32::from_rgb(0x0B, 0x0B, 0x0C));
-            painter.circle_filled(p(0.50, 0.50), w * 0.08, Color32::from_rgb(0xFB, 0xBF, 0x24));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x0B, 0x0B, 0x0C)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.32, c(Color32::from_rgb(0xFA, 0x24, 0x3C)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.18, c(Color32::from_rgb(0x0B, 0x0B, 0x0C)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.08, c(Color32::from_rgb(0xFB, 0xBF, 0x24)));
         }
         ArtVariant::Orange => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0xF9, 0x73, 0x16));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0xF9, 0x73, 0x16)));
             let pill = Rect::from_center_size(p(0.50, 0.50), egui::vec2(w * 0.44, h * 0.18));
-            painter.rect_filled(pill, h * 0.09, Color32::WHITE);
+            painter.rect_filled(pill, h * 0.09, c(Color32::WHITE));
         }
         ArtVariant::Spaces => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x0F, 0x17, 0x2A));
-            painter.circle_filled(p(0.45, 0.48), w * 0.32, Color32::from_rgb(0x1D, 0x4E, 0xD8));
-            painter.circle_filled(p(0.66, 0.66), w * 0.16, Color32::from_rgb(0x2D, 0xD4, 0xBF));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x0F, 0x17, 0x2A)));
+            painter.circle_filled(p(0.45, 0.48), w * 0.32, c(Color32::from_rgb(0x1D, 0x4E, 0xD8)));
+            painter.circle_filled(p(0.66, 0.66), w * 0.16, c(Color32::from_rgb(0x2D, 0xD4, 0xBF)));
         }
         ArtVariant::Violet => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x3B, 0x07, 0x64));
-            painter.circle_filled(p(0.50, 0.50), w * 0.24, Color32::from_rgb(0xA8, 0x55, 0xF7));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x3B, 0x07, 0x64)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.24, c(Color32::from_rgb(0xA8, 0x55, 0xF7)));
         }
         ArtVariant::Gold => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x45, 0x1A, 0x03));
-            painter.circle_filled(p(0.50, 0.50), w * 0.26, Color32::from_rgb(0xF5, 0x9E, 0x0B));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x45, 0x1A, 0x03)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.26, c(Color32::from_rgb(0xF5, 0x9E, 0x0B)));
         }
         ArtVariant::Mint => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x06, 0x4E, 0x3B));
-            painter.circle_filled(p(0.50, 0.50), w * 0.24, Color32::from_rgb(0x6E, 0xE7, 0xB7));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x06, 0x4E, 0x3B)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.24, c(Color32::from_rgb(0x6E, 0xE7, 0xB7)));
         }
         ArtVariant::Ember => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x45, 0x0A, 0x0A));
-            painter.circle_filled(p(0.50, 0.50), w * 0.26, Color32::from_rgb(0xEF, 0x44, 0x44));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x45, 0x0A, 0x0A)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.26, c(Color32::from_rgb(0xEF, 0x44, 0x44)));
         }
         ArtVariant::Ocean => {
-            painter.rect_filled(rect, rounding, Color32::from_rgb(0x0C, 0x4A, 0x6E));
-            painter.circle_filled(p(0.50, 0.50), w * 0.26, Color32::from_rgb(0x38, 0xBD, 0xF8));
+            painter.rect_filled(rect, rounding, c(Color32::from_rgb(0x0C, 0x4A, 0x6E)));
+            painter.circle_filled(p(0.50, 0.50), w * 0.26, c(Color32::from_rgb(0x38, 0xBD, 0xF8)));
         }
     }
 }

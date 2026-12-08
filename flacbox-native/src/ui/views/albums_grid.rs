@@ -1,8 +1,8 @@
-use egui::{Frame, Margin, Pos2, Rect, RichText, Sense, Stroke};
+use egui::{Color32, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke};
 
 use crate::library_store::{AlbumInfo, ScannedTrack};
 use crate::ui::album_art::{
-    paint_art_variant, paint_rounded_image, ArtVariant, CoverSize, CoverTextureCache,
+    paint_art_variant_alpha, paint_rounded_image, ArtVariant, CoverSize, CoverTextureCache,
 };
 use crate::ui::theme;
 
@@ -193,14 +193,18 @@ fn render_album_card(
     let (card_rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, total_h), Sense::click());
     let art_rect = Rect::from_min_size(card_rect.min, egui::vec2(card_w, card_w));
     let hovered = resp.hovered();
+    let alpha = ui.opacity();
+    let c = |color: Color32| color.gamma_multiply(alpha);
 
     // Soft ambient shadow on hover
     if hovered {
-        for (expand, y_off, alpha) in [(6.0_f32, 6.0_f32, 0.24_f32), (2.0_f32, 3.0_f32, 0.20_f32)] {
+        for (expand, y_off, shadow_alpha) in
+            [(6.0_f32, 6.0_f32, 0.24_f32), (2.0_f32, 3.0_f32, 0.20_f32)]
+        {
             ui.painter().rect_filled(
                 art_rect.expand(expand).translate(egui::vec2(0.0, y_off)),
                 theme::RADIUS_CARD + 3.0,
-                egui::Color32::from_black_alpha((alpha * 255.0).round() as u8),
+                Color32::from_black_alpha((shadow_alpha * alpha * 255.0).round() as u8),
             );
         }
     }
@@ -212,22 +216,24 @@ fn render_album_card(
                 art_rect,
                 tex,
                 theme::RADIUS_CARD,
-                theme::INK,
+                Color32::from_white_alpha((255.0 * alpha).round() as u8),
             );
         } else {
-            paint_art_variant(
+            paint_art_variant_alpha(
                 ui.painter(),
                 art_rect,
                 ArtVariant::from_str(&album.art),
                 theme::RADIUS_CARD,
+                alpha,
             );
         }
     } else {
-        paint_art_variant(
+        paint_art_variant_alpha(
             ui.painter(),
             art_rect,
             ArtVariant::from_str(&album.art),
             theme::RADIUS_CARD,
+            alpha,
         );
     }
 
@@ -240,12 +246,12 @@ fn render_album_card(
         ui.painter().rect_filled(
             badge_rect,
             4.0,
-            egui::Color32::from_rgba_unmultiplied(18, 18, 22, 196),
+            c(Color32::from_rgba_unmultiplied(18, 18, 22, 196)),
         );
         ui.painter().rect_stroke(
             badge_rect,
             4.0,
-            Stroke::new(0.8_f32, egui::Color32::from_white_alpha(40)),
+            Stroke::new(0.8_f32, c(Color32::from_white_alpha(40))),
             egui::StrokeKind::Inside,
         );
         ui.painter().text(
@@ -253,7 +259,7 @@ fn render_album_card(
             egui::Align2::CENTER_CENTER,
             "HI-RES",
             egui::FontId::proportional(8.5),
-            egui::Color32::from_white_alpha(230),
+            c(Color32::from_white_alpha(230)),
         );
     }
 
@@ -263,18 +269,18 @@ fn render_album_card(
         ui.painter().rect_filled(
             art_rect,
             theme::RADIUS_CARD,
-            egui::Color32::from_black_alpha(48),
+            Color32::from_black_alpha((48.0 * alpha).round() as u8),
         );
         let play_center = Pos2::new(art_rect.min.x + 26.0, art_rect.max.y - 26.0);
         ui.painter().circle_filled(
             play_center,
             18.0,
-            egui::Color32::from_rgba_unmultiplied(30, 30, 36, 210),
+            c(Color32::from_rgba_unmultiplied(30, 30, 36, 210)),
         );
         ui.painter().circle_stroke(
             play_center,
             18.0,
-            Stroke::new(1.0_f32, egui::Color32::from_white_alpha(48)),
+            Stroke::new(1.0_f32, c(Color32::from_white_alpha(48))),
         );
         ui.painter().add(egui::Shape::convex_polygon(
             vec![
@@ -282,7 +288,7 @@ fn render_album_card(
                 Pos2::new(play_center.x + 7.0, play_center.y),
                 Pos2::new(play_center.x - 4.0, play_center.y + 6.5),
             ],
-            egui::Color32::WHITE,
+            c(Color32::WHITE),
             Stroke::NONE,
         ));
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -299,14 +305,14 @@ fn render_album_card(
         egui::Align2::LEFT_TOP,
         truncate_chars(&display_title, max_chars),
         egui::FontId::proportional(theme::TEXT_META),
-        theme::INK,
+        c(theme::INK),
     );
     ui.painter().text(
         Pos2::new(card_rect.min.x, art_rect.max.y + 25.0),
         egui::Align2::LEFT_TOP,
         truncate_chars(&album.artist, max_chars + 2),
         egui::FontId::proportional(11.5),
-        theme::INK_FAINT,
+        c(theme::INK_FAINT),
     );
 
     if play_clicked {
@@ -343,24 +349,26 @@ fn clean_album_display_title(raw: &str) -> String {
 fn header_pill_btn(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
     let w = if primary { 104.0 } else { 98.0 };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
+    let alpha = ui.opacity();
+    let c = |color: Color32| color.gamma_multiply(alpha);
     let fill = if primary {
         if resp.hovered() {
-            egui::Color32::from_rgb(0xFF, 0x3B, 0x56)
+            Color32::from_rgb(0xFF, 0x3B, 0x56)
         } else {
-            egui::Color32::from_rgb(0xFA, 0x2D, 0x48)
+            Color32::from_rgb(0xFA, 0x2D, 0x48)
         }
     } else if resp.hovered() {
-        egui::Color32::from_white_alpha(34)
+        Color32::from_white_alpha(34)
     } else {
-        egui::Color32::from_white_alpha(20)
+        Color32::from_white_alpha(20)
     };
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(16), fill);
+        .rect_filled(rect, egui::CornerRadius::same(16), c(fill));
     if !primary {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(16),
-            Stroke::new(1.0_f32, egui::Color32::from_white_alpha(24)),
+            Stroke::new(1.0_f32, c(Color32::from_white_alpha(24))),
             egui::StrokeKind::Inside,
         );
     }
@@ -369,7 +377,7 @@ fn header_pill_btn(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
         egui::Align2::CENTER_CENTER,
         label,
         egui::FontId::proportional(12.5),
-        egui::Color32::WHITE,
+        c(Color32::WHITE),
     );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

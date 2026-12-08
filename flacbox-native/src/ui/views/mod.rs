@@ -4,12 +4,12 @@ pub mod lists;
 pub mod settings;
 pub mod welcome;
 
-use egui::{CornerRadius, Pos2, Rect, Sense, Stroke};
+use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke};
 
 use crate::bitperfect::OutputMode;
 use crate::library_store::{format_codec_badge, format_duration, ScannedTrack};
 use crate::ui::album_art::{
-    paint_art_variant, paint_rounded_image, ArtVariant, CoverSize, CoverTextureCache,
+    paint_art_variant_alpha, paint_rounded_image, ArtVariant, CoverSize, CoverTextureCache,
 };
 use crate::ui::theme;
 
@@ -48,13 +48,15 @@ pub fn render_track_row(
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 46.0), Sense::click());
     let hovered = resp.hovered();
+    let alpha = ui.opacity();
+    let c = |color: Color32| color.gamma_multiply(alpha);
 
     if is_active {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), theme::GLASS_STRONG);
+            .rect_filled(rect, CornerRadius::same(8), c(theme::GLASS_STRONG));
     } else if hovered {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), theme::GLASS_SOFT);
+            .rect_filled(rect, CornerRadius::same(8), c(theme::GLASS_SOFT));
     }
 
     let mut x = rect.min.x + 12.0;
@@ -64,23 +66,41 @@ pub fn render_track_row(
             egui::Align2::CENTER_CENTER,
             format!("{}", idx + 1),
             egui::FontId::proportional(theme::TEXT_META),
-            if is_active {
+            c(if is_active {
                 theme::ACCENT_BRIGHT
             } else {
                 theme::INK_FAINT
-            },
+            }),
         );
         x += 28.0;
     } else {
         let art_rect = Rect::from_min_size(Pos2::new(x, rect.center().y - 16.0), egui::vec2(32.0, 32.0));
         if let Some(cf) = track.cover_file.as_deref() {
             if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
-                paint_rounded_image(ui.painter(), art_rect, tex, 6.0, theme::INK);
+                paint_rounded_image(
+                    ui.painter(),
+                    art_rect,
+                    tex,
+                    6.0,
+                    Color32::from_white_alpha((255.0 * alpha).round() as u8),
+                );
             } else {
-                paint_art_variant(ui.painter(), art_rect, ArtVariant::from_str(&track.art), 6.0);
+                paint_art_variant_alpha(
+                    ui.painter(),
+                    art_rect,
+                    ArtVariant::from_str(&track.art),
+                    6.0,
+                    alpha,
+                );
             }
         } else {
-            paint_art_variant(ui.painter(), art_rect, ArtVariant::from_str(&track.art), 6.0);
+            paint_art_variant_alpha(
+                ui.painter(),
+                art_rect,
+                ArtVariant::from_str(&track.art),
+                6.0,
+                alpha,
+            );
         }
         x += 42.0;
     }
@@ -94,11 +114,11 @@ pub fn render_track_row(
         egui::Align2::LEFT_CENTER,
         truncate_chars(&track.title, (title_w / 7.2) as usize),
         egui::FontId::proportional(theme::TEXT_BODY),
-        if is_active {
+        c(if is_active {
             theme::ACCENT_BRIGHT
         } else {
             theme::INK
-        },
+        }),
     );
 
     let meta_x = x + title_w + 12.0;
@@ -112,7 +132,7 @@ pub fn render_track_row(
         egui::Align2::LEFT_CENTER,
         truncate_chars(&sub, ((text_w * 0.42) / 6.8) as usize),
         egui::FontId::proportional(theme::TEXT_META),
-        theme::INK_DIM,
+        c(theme::INK_DIM),
     );
 
     // Codec badge + duration on the right
@@ -122,11 +142,11 @@ pub fn render_track_row(
         egui::vec2(72.0, 20.0),
     );
     ui.painter()
-        .rect_filled(badge_rect, CornerRadius::same(6), theme::BADGE);
+        .rect_filled(badge_rect, CornerRadius::same(6), c(theme::BADGE));
     ui.painter().rect_stroke(
         badge_rect,
         CornerRadius::same(6),
-        Stroke::new(1.0_f32, theme::LINE),
+        Stroke::new(1.0_f32, c(theme::LINE)),
         egui::StrokeKind::Middle,
     );
     ui.painter().text(
@@ -134,7 +154,7 @@ pub fn render_track_row(
         egui::Align2::CENTER_CENTER,
         badge,
         egui::FontId::proportional(10.0),
-        theme::CODEC,
+        c(theme::CODEC),
     );
 
     ui.painter().text(
@@ -142,7 +162,7 @@ pub fn render_track_row(
         egui::Align2::RIGHT_CENTER,
         format_duration(track.duration_ms),
         egui::FontId::proportional(theme::TEXT_META),
-        theme::INK_FAINT,
+        c(theme::INK_FAINT),
     );
 
     resp.clicked()

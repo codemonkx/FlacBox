@@ -411,7 +411,13 @@ fn scan_single_file(path: &Path, cache_dir: &Path) -> Option<(ScannedTrack, u64)
             .filter(|s| !s.trim().is_empty())
     });
 
-    let cover_file = extract_cover(tag, cache_dir, &album, album_artist.as_deref().unwrap_or(&artist));
+    let cover_file = extract_cover(
+        path,
+        tag,
+        cache_dir,
+        &album,
+        album_artist.as_deref().unwrap_or(&artist),
+    );
     let art = VARIANTS[fnv1a(&album) as usize % VARIANTS.len()].to_string();
 
     Some((
@@ -435,18 +441,49 @@ fn scan_single_file(path: &Path, cache_dir: &Path) -> Option<(ScannedTrack, u64)
 }
 
 fn extract_cover(
+    path: &Path,
     tag: Option<&lofty::tag::Tag>,
     cache_dir: &Path,
     album: &str,
     artist: &str,
 ) -> Option<String> {
-    let pic = tag?.pictures().first()?;
     let key = format!("{:016x}", fnv1a(&format!("{album}::{artist}")));
     let out_path = cache_dir.join(format!("{key}.jpg"));
     if out_path.exists() {
         return Some(out_path.to_string_lossy().to_string());
     }
-    let img = image::load_from_memory(pic.data()).ok()?;
+
+    let img = if let Some(pic) = tag.and_then(|t| t.pictures().first()) {
+        image::load_from_memory(pic.data()).ok()
+    } else {
+        None
+    }
+    .or_else(|| {
+        let dir = path.parent()?;
+        for name in [
+            "cover.jpg",
+            "cover.png",
+            "folder.jpg",
+            "folder.png",
+            "front.jpg",
+            "front.png",
+            "album.jpg",
+            "album.png",
+            "Cover.jpg",
+            "Folder.jpg",
+        ] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                if let Ok(bytes) = fs::read(&candidate) {
+                    if let Ok(decoded) = image::load_from_memory(&bytes) {
+                        return Some(decoded);
+                    }
+                }
+            }
+        }
+        None
+    })?;
+
     let thumb = if img.width() > COVER_SIZE_LARGE || img.height() > COVER_SIZE_LARGE {
         img.thumbnail(COVER_SIZE_LARGE, COVER_SIZE_LARGE)
     } else {
@@ -706,5 +743,60 @@ pub fn clear_cover_cache() -> Result<(), String> {
     }
     fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Clear cached cover thumbnails, reset `cover_file` in SQLite, sync watched folders,
+/// and re-extract embedded or folder cover artwork for all library tracks.
+pub fn rebuild_artwork_cache() -> Result<Vec<ScannedTrack>, String> {
+    clear_cover_cache()?;
+    {
+        let conn = open_db()?;
+        conn.execute("UPDATE tracks SET cover_file = NULL", [])
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = incremental_sync();
+
+    let lib = load_library()?;
+    let cache_dir = app_data_dir()?.join("cache").join("covers");
+    let _ = fs::create_dir_all(&cache_dir);
+
+    let extracted: Vec<(String, Option<String>)> = lib
+        .tracks
+        .par_iter()
+        .map(|t| {
+            let p = Path::new(&t.path);
+            let cover = if let Ok(tagged) = lofty::read_from_path(p) {
+                let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+                extract_cover(
+                    p,
+                    tag,
+                    &cache_dir,
+                    &t.album,
+                    t.album_artist.as_deref().unwrap_or(&t.artist),
+                )
+            } else {
+                extract_cover(
+                    p,
+                    None,
+                    &cache_dir,
+                    &t.album,
+                    t.album_artist.as_deref().unwrap_or(&t.artist),
+                )
+            };
+            (t.path.clone(), cover)
+        })
+        .collect();
+
+    let mut conn = open_db()?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    for (path, cover) in &extracted {
+        let _ = tx.execute(
+            "UPDATE tracks SET cover_file = ?1 WHERE path = ?2",
+            params![cover, path],
+        );
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+
+    Ok(load_library()?.tracks)
 }
 

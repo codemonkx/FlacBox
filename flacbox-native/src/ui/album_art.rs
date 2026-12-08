@@ -76,6 +76,7 @@ impl CoverSize {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct CacheKey {
+    epoch: u64,
     path: String,
     size: CoverSize,
 }
@@ -91,6 +92,7 @@ struct DecodedImage {
 }
 
 pub struct CoverTextureCache {
+    epoch: u64,
     max_entries: usize,
     textures: HashMap<CacheKey, TextureHandle>,
     palettes: HashMap<String, (Color32, Color32)>,
@@ -122,6 +124,7 @@ impl CoverTextureCache {
             .expect("failed to spawn cover decoder thread");
 
         Self {
+            epoch: 0,
             max_entries: max_entries.max(32),
             textures: HashMap::new(),
             palettes: HashMap::new(),
@@ -133,15 +136,27 @@ impl CoverTextureCache {
         }
     }
 
+    pub fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.textures.clear();
+        self.palettes.clear();
+        self.lru.clear();
+        self.in_flight.clear();
+        self.failed.clear();
+    }
+
     /// Drain newly decoded images from the worker thread and upload them to the GPU.
     pub fn poll_uploads(&mut self, ctx: &egui::Context) {
         while let Ok(done) = self.result_rx.try_recv() {
+            if done.key.epoch != self.epoch {
+                continue;
+            }
             self.in_flight.remove(&done.key);
             if let Some(color_image) = done.image {
                 self.palettes
                     .entry(done.key.path.clone())
                     .or_insert_with(|| extract_dominant_palette(&color_image));
-                let name = format!("cover:{}:{:?}", done.key.path, done.key.size);
+                let name = format!("cover:{}:{}:{:?}", self.epoch, done.key.path, done.key.size);
                 let handle = ctx.load_texture(name, color_image, TextureOptions::LINEAR);
                 self.insert_lru(done.key, handle);
             } else {
@@ -161,6 +176,7 @@ impl CoverTextureCache {
         size: CoverSize,
     ) -> Option<TextureId> {
         let key = CacheKey {
+            epoch: self.epoch,
             path: path.to_string(),
             size,
         };

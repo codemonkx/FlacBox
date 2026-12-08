@@ -9,9 +9,9 @@ use crate::{
     bitperfect::OutputMode,
     desktop_media::{DesktopMedia, MediaCmd},
     library_store::{
-        build_albums, build_artists, clear_cover_cache, incremental_sync, load_library,
-        load_state, prune_missing_tracks, remove_watched_folder, save_state, scan_paths,
-        AlbumInfo, ArtistInfo, PersistedState, ScannedTrack,
+        build_albums, build_artists, incremental_sync, load_library,
+        load_state, prune_missing_tracks, rebuild_artwork_cache, remove_watched_folder,
+        save_state, scan_paths, AlbumInfo, ArtistInfo, PersistedState, ScannedTrack,
     },
 };
 
@@ -43,6 +43,7 @@ enum BgEvent {
         removed_paths: Vec<String>,
     },
     Imported(Vec<ScannedTrack>),
+    ArtworkRebuilt(Vec<ScannedTrack>),
     ActiveCover {
         path: String,
         image: Option<egui::ColorImage>,
@@ -419,6 +420,38 @@ impl FlacBoxApp {
             .ok();
     }
 
+    fn trigger_rebuild_artwork(&mut self, ctx: &egui::Context) {
+        if self.importing {
+            return;
+        }
+        self.importing = true;
+        self.covers.invalidate();
+        self.active_cover_path = None;
+        self.active_cover_texture = None;
+        for track in &mut self.tracks {
+            track.cover_file = None;
+        }
+        self.rebuild_indexes();
+        ctx.request_repaint();
+
+        let tx = self.bg_tx.clone();
+        let ctx = ctx.clone();
+        thread::Builder::new()
+            .name("flacbox-rebuild-artwork".to_string())
+            .spawn(move || {
+                match rebuild_artwork_cache() {
+                    Ok(tracks) => {
+                        let _ = tx.send(BgEvent::ArtworkRebuilt(tracks));
+                    }
+                    Err(_) => {
+                        let _ = tx.send(BgEvent::Imported(Vec::new()));
+                    }
+                }
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
     fn sync_active_cover(&mut self, ctx: &egui::Context) {
         if self.active_cover_path == self.current_path {
             return;
@@ -502,6 +535,15 @@ impl FlacBoxApp {
                         }
                     }
                     self.rebuild_indexes();
+                }
+                BgEvent::ArtworkRebuilt(tracks) => {
+                    self.importing = false;
+                    self.tracks = tracks;
+                    self.covers.invalidate();
+                    self.active_cover_path = None;
+                    self.active_cover_texture = None;
+                    self.rebuild_indexes();
+                    ctx.request_repaint();
                 }
                 BgEvent::ActiveCover { path, image } => {
                     if self.current_path.as_deref() == Some(path.as_str()) {
@@ -1111,9 +1153,7 @@ impl eframe::App for FlacBoxApp {
                         self.rebuild_indexes();
                     }
                 }
-                ViewAction::ClearCoverCache => {
-                    let _ = clear_cover_cache();
-                }
+                ViewAction::ClearCoverCache => self.trigger_rebuild_artwork(ctx),
             }
         }
 

@@ -770,7 +770,7 @@ impl eframe::App for FlacBoxApp {
         let sidebar_t = ctx.animate_bool_with_time(
             egui::Id::new("floating_sidebar_anim"),
             target_open,
-            if target_open { 0.38 } else { 0.32 },
+            0.36,
         );
         self.sidebar_hover_t = sidebar_t;
 
@@ -1022,39 +1022,28 @@ impl eframe::App for FlacBoxApp {
         // 5b. Auto-Hiding Floating Curved Glass Sidebar Overlay (Order::Foreground)
         if sidebar_t > 0.001 {
             let screen = ctx.screen_rect();
-            let eased = if target_open {
-                1.0 - (1.0 - sidebar_t).powi(5)
-            } else {
-                sidebar_t * sidebar_t * (3.0 - 2.0 * sidebar_t)
-            }
-            .clamp(0.0, 1.0);
-            let card_x = -236.0 + (16.0 - (-236.0)) * eased;
+            let eased = (sidebar_t * sidebar_t * (3.0 - 2.0 * sidebar_t)).clamp(0.0, 1.0);
+            let animated_x = -240.0 + (16.0 - (-240.0)) * eased;
             let card_y = 24.0;
             let card_w = 216.0;
             let card_h = (screen.height() - 120.0).max(260.0);
 
             egui::Area::new(egui::Id::new("floating_glass_sidebar"))
                 .order(egui::Order::Foreground)
-                .fixed_pos(egui::Pos2::new(card_x, card_y))
+                .movable(false)
+                .constrain(false)
+                .current_pos(egui::pos2(animated_x, card_y))
                 .show(ctx, |ui| {
-                    ui.set_opacity(eased);
+                    ui.set_clip_rect(screen);
                     Frame::new()
-                        .fill(egui::Color32::from_rgba_unmultiplied(
-                            22,
-                            22,
-                            26,
-                            (242.0 * eased).round() as u8,
-                        ))
-                        .stroke(Stroke::new(
-                            1.0_f32,
-                            egui::Color32::from_white_alpha((26.0 * eased).round() as u8),
-                        ))
+                        .fill(egui::Color32::from_rgba_unmultiplied(22, 22, 26, 242))
+                        .stroke(Stroke::new(1.0_f32, egui::Color32::from_white_alpha(26)))
                         .corner_radius(egui::CornerRadius::same(22))
                         .shadow(egui::Shadow {
                             offset: [0, 8],
                             blur: 24,
                             spread: 0,
-                            color: egui::Color32::from_black_alpha((145.0 * eased).round() as u8),
+                            color: egui::Color32::from_black_alpha(145),
                         })
                         .inner_margin(Margin::same(14))
                         .show(ui, |ui| {

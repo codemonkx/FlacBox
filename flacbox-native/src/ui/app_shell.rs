@@ -58,6 +58,10 @@ enum BgEvent {
     },
     Imported(Vec<ScannedTrack>),
     ArtworkRebuilt(Vec<ScannedTrack>),
+    ActiveLrc {
+        path: String,
+        lrc: Option<String>,
+    },
     ActiveCover {
         path: String,
         image: Option<egui::ColorImage>,
@@ -99,6 +103,8 @@ pub struct FlacBoxApp {
     lyrics_transition: f32,
     lyrics_transition_from: f32,
     lyrics_transition_start: Option<std::time::Instant>,
+    lyrics_transition_last_tick: Option<std::time::Instant>,
+    lyrics_transition_elapsed: f32,
     pill_artwork_rect: Option<egui::Rect>,
     volume_icon_rect: Option<egui::Rect>,
     volume_popover_rect: Option<egui::Rect>,
@@ -337,6 +343,8 @@ impl FlacBoxApp {
             lyrics_transition: 0.0,
             lyrics_transition_from: 0.0,
             lyrics_transition_start: None,
+            lyrics_transition_last_tick: None,
+            lyrics_transition_elapsed: 0.0,
             pill_artwork_rect: None,
             volume_icon_rect: None,
             volume_popover_rect: None,
@@ -617,15 +625,24 @@ impl FlacBoxApp {
             self.lyrics_open = open;
             self.lyrics_transition_from = self.lyrics_transition;
             self.lyrics_transition_start = Some(std::time::Instant::now());
+            self.lyrics_transition_last_tick = Some(std::time::Instant::now());
+            self.lyrics_transition_elapsed = 0.0;
         }
     }
 
     fn tick_lyrics_transition(&mut self, ctx: &egui::Context) {
         let target = if self.lyrics_open { 1.0 } else { 0.0 };
-        if let Some(start) = self.lyrics_transition_start {
+        if self.lyrics_transition_start.is_some() {
             let opening = target > 0.5;
             let duration = if opening { 0.36 } else { 0.30 };
-            let raw = (start.elapsed().as_secs_f32() / duration).clamp(0.0, 1.0);
+            let now = std::time::Instant::now();
+            let dt = self
+                .lyrics_transition_last_tick
+                .map(|prev| now.duration_since(prev).as_secs_f32().min(1.0 / 60.0))
+                .unwrap_or(0.0);
+            self.lyrics_transition_last_tick = Some(now);
+            self.lyrics_transition_elapsed += dt;
+            let raw = (self.lyrics_transition_elapsed / duration).clamp(0.0, 1.0);
             let ease = if opening {
                 if raw >= 1.0 {
                     1.0
@@ -644,6 +661,7 @@ impl FlacBoxApp {
             } else {
                 self.lyrics_transition = target;
                 self.lyrics_transition_start = None;
+                self.lyrics_transition_last_tick = None;
             }
         } else {
             self.lyrics_transition = target;
@@ -840,6 +858,8 @@ impl FlacBoxApp {
         }
         self.active_cover_path = self.current_path.clone();
         self.active_cover_texture = None;
+        self.active_track_lrc_path = self.current_path.clone();
+        self.active_track_with_lrc = None;
         self.lyrics_state.on_track_changed();
         let Some(path) = self.current_path.clone() else {
             return;
@@ -849,6 +869,12 @@ impl FlacBoxApp {
         thread::Builder::new()
             .name("flacbox-fullres-cover".to_string())
             .spawn(move || {
+                let lrc = load_track_lrc(&path);
+                let _ = tx.send(BgEvent::ActiveLrc {
+                    path: path.clone(),
+                    lrc,
+                });
+                ctx.request_repaint();
                 let image = decode_original_cover_image(&path);
                 let _ = tx.send(BgEvent::ActiveCover { path, image });
                 ctx.request_repaint();
@@ -983,6 +1009,15 @@ impl FlacBoxApp {
                     self.active_cover_texture = None;
                     self.rebuild_indexes();
                     ctx.request_repaint();
+                }
+                BgEvent::ActiveLrc { path, lrc } => {
+                    if self.current_path.as_deref() == Some(path.as_str()) {
+                        self.active_track_lrc_path = Some(path.clone());
+                        self.active_track_with_lrc = self.track_by_path(&path).cloned().map(|mut t| {
+                            t.lrc = lrc;
+                            t
+                        });
+                    }
                 }
                 BgEvent::ActiveCover { path, image } => {
                     if self.current_path.as_deref() == Some(path.as_str()) {
@@ -1680,22 +1715,13 @@ impl eframe::App for FlacBoxApp {
                 .get(p)
                 .and_then(|&idx| self.tracks.get(idx))
         });
-        if self.lyrics_open || self.lyrics_transition > 0.001 {
-            if self.active_track_lrc_path != self.current_path {
-                self.active_track_lrc_path = self.current_path.clone();
-                self.active_track_with_lrc = current_for_lyrics.cloned().map(|mut t| {
-                    t.lrc = load_track_lrc(&t.path);
-                    t
-                });
-            }
-        } else if self.active_track_with_lrc.is_some() {
-            self.active_track_lrc_path = None;
-            self.active_track_with_lrc = None;
-        }
-        let lyrics_current = self
-            .active_track_with_lrc
-            .as_ref()
-            .or(current_for_lyrics);
+        let lyrics_current = if self.active_track_lrc_path == self.current_path {
+            self.active_track_with_lrc
+                .as_ref()
+                .or(current_for_lyrics)
+        } else {
+            current_for_lyrics
+        };
         let lyrics_action = render_lyrics_overlay(
             ctx,
             self.lyrics_open,

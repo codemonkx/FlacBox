@@ -1410,6 +1410,8 @@ struct TeleprompterLine {
     start_ms: u64,
     y_offset: f32,
     height: f32,
+    text: String,
+    needs_shaping: bool,
     galley: Arc<Galley>,
     shaped: Option<ShapedLineTex>,
     blur_tex: Option<(TextureHandle, Rect)>,
@@ -1477,31 +1479,19 @@ impl TeleprompterState {
                 line.text.clone()
             };
             let start_ms = line.start.max(0) as u64;
-            let shaped = if needs_complex_shaping(&text) {
-                self.shaped_cache.get_or_shape_line(
-                    ctx,
-                    &text,
-                    LYRIC_FONT_SIZE,
-                    wrap_width,
-                    ppp,
-                    BLUR_RADIUS_PX,
-                )
-            } else {
-                None
-            };
-            let galley = ctx.fonts(|fv| fv.layout(text, font.clone(), Color32::WHITE, wrap_width));
-            let (height, blur_tex) = if let Some(ref sh) = shaped {
-                (sh.logical_size.y.max(single_line_h), sh.blur_tex.clone())
-            } else {
-                (galley.size().y.max(single_line_h), None)
-            };
+            let needs_shaping = needs_complex_shaping(&text);
+            let galley =
+                ctx.fonts(|fv| fv.layout(text.clone(), font.clone(), Color32::WHITE, wrap_width));
+            let height = galley.size().y.max(single_line_h);
             built.push(TeleprompterLine {
                 start_ms,
                 y_offset,
                 height,
+                text,
+                needs_shaping,
                 galley,
-                shaped,
-                blur_tex,
+                shaped: None,
+                blur_tex: None,
             });
             y_offset += height + line_spacing;
         }
@@ -1513,9 +1503,85 @@ impl TeleprompterState {
         self.scroll_initialized = false;
 
         self.refresh_atlas(ctx);
-        for i in 0..self.lines.len().min(16) {
+        for i in 0..self.lines.len().min(4) {
             self.ensure_blur_tex(ctx, i);
         }
+    }
+
+    fn ensure_shaped_budget(
+        &mut self,
+        ctx: &egui::Context,
+        active_idx: usize,
+        wrap_width: f32,
+        view_h: f32,
+        ppp: f32,
+        max_per_frame: usize,
+    ) -> bool {
+        let n = self.lines.len();
+        if n == 0 {
+            return false;
+        }
+        let target_pitch = view_h / 9.5;
+        let single_line_h = LYRIC_FONT_SIZE * 1.25;
+        let line_spacing = (target_pitch - single_line_h).max(26.0);
+
+        let mut order = Vec::with_capacity(n);
+        let center = active_idx.min(n - 1);
+        order.push(center);
+        for d in 1..n {
+            if center + d < n {
+                order.push(center + d);
+            }
+            if let Some(prev) = center.checked_sub(d) {
+                order.push(prev);
+            }
+        }
+
+        let mut budget = max_per_frame;
+        let mut pending = false;
+        let mut height_changed = false;
+
+        for idx in order {
+            let line = &mut self.lines[idx];
+            if !line.needs_shaping || line.shaped.is_some() {
+                continue;
+            }
+            if budget == 0 {
+                pending = true;
+                break;
+            }
+            budget -= 1;
+            if let Some(sh) = self.shaped_cache.get_or_shape_line(
+                ctx,
+                &line.text,
+                LYRIC_FONT_SIZE,
+                wrap_width,
+                ppp,
+                BLUR_RADIUS_PX,
+            ) {
+                let new_h = sh.logical_size.y.max(single_line_h);
+                if (new_h - line.height).abs() > 0.5 {
+                    line.height = new_h;
+                    height_changed = true;
+                }
+                line.blur_tex = sh.blur_tex.clone();
+                line.shaped = Some(sh);
+            }
+        }
+
+        if height_changed {
+            let mut y = 0.0_f32;
+            for line in &mut self.lines {
+                line.y_offset = y;
+                y += line.height + line_spacing;
+            }
+            self.content_height = (y - line_spacing).max(0.0);
+        }
+
+        if pending {
+            ctx.request_repaint();
+        }
+        pending
     }
 
     fn refresh_atlas(&mut self, ctx: &egui::Context) {
@@ -1572,10 +1638,18 @@ impl TeleprompterState {
         } else {
             None
         };
+        let shaping_pending = self.ensure_shaped_budget(
+            &ctx,
+            active_index.unwrap_or(0),
+            wrap_width,
+            view_h,
+            ppp,
+            4,
+        );
 
         let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.05);
         let now = ctx.input(|i| i.time);
-        let mut animating = false;
+        let mut animating = shaping_pending;
 
         let half_height = view_h * 0.5;
         let min_wheel_scroll = -half_height;

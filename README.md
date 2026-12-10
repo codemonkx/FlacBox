@@ -10,6 +10,18 @@ A native Linux desktop music player built for local lossless audio libraries.
 - **Live Folder Watcher** — Recursive background filesystem watcher (`notify`) with a 1.5s debounce for automatic incremental rescans without interrupting playback.
 - **Desktop Integration & Efficiency** — `org.mpris.MediaPlayer2.flacbox` D-Bus media controls, single-instance Unix socket guard with CLI file opening, `~/.config/flacbox/session.json` persistence, and event-driven repaint scheduling for near-zero idle CPU/GPU usage.
 
+## Downloads
+
+Prebuilt binaries for Windows and Linux are published on the [GitHub Releases](https://github.com/codemonkx/FlacBox/releases) page:
+
+| Platform | File | Best For |
+| --- | --- | --- |
+| Windows | `FlacBox-Windows-x64.exe` | Single-click portable executable (double-click to run) |
+| Windows | `FlacBox-Windows-x64.zip` | Full install with Start Menu shortcut + `PATH` (`install.ps1`) |
+| Linux (Debian / Ubuntu / Mint) | `FlacBox-Linux-x64.deb` | System install (`sudo apt install ./FlacBox-Linux-x64.deb`) |
+| Linux (Arch / Fedora / openSUSE) | `FlacBox-Linux-x64.AppImage` | Universal portable executable (`chmod +x` and run on any distro) |
+| Linux (Archive) | `FlacBox-Linux-x64.tar.gz` | Manual install / build script (`install.sh` + `uninstall.sh`) |
+
 ## Tech Stack
 
 - **Language & UI:** Rust (2024 edition), `egui` / `eframe` (`wgpu`)

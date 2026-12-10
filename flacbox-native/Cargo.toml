@@ -5,7 +5,7 @@ edition = "2024"
 description = "FlacBox — Pure-Rust native eframe + wgpu desktop player"
 
 [dependencies]
-eframe = { version = "0.31", default-features = false, features = ["wgpu", "glow", "default_fonts", "wayland", "x11", "persistence"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "persistence"] }
 egui = "0.31"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 rfd = "0.15"
@@ -31,6 +31,7 @@ alsa = "0.9"
 zbus = "5"
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["wgpu"] }
 wasapi = "0.16"
 souvlaki = "0.8"
 raw-window-handle = "0.6"

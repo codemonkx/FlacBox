@@ -205,9 +205,19 @@ impl AudioEngine {
                     gapless_transition: gapless_bg,
                 };
 
+                let mut last_pub: Option<(u64, u64, bool, bool, u32)> = None;
                 loop {
-                    match cmd_rx.recv_timeout(Duration::from_millis(25)) {
+                    let recv_res = if inner.playing {
+                        cmd_rx.recv_timeout(Duration::from_millis(25))
+                    } else {
+                        cmd_rx
+                            .recv()
+                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                    };
+                    let mut had_cmd = false;
+                    match recv_res {
                         Ok(first_cmd) => {
+                            had_cmd = true;
                             let mut pending = vec![first_cmd];
                             while let Ok(more) = cmd_rx.try_recv() {
                                 pending.push(more);
@@ -228,8 +238,18 @@ impl AudioEngine {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                     let snap = Self::snapshot_locked(&mut inner);
-                    if let Ok(mut guard) = cache_bg.lock() {
-                        *guard = snap;
+                    let key = (
+                        snap.generation,
+                        snap.position_ms,
+                        snap.playing,
+                        snap.ended,
+                        snap.volume.to_bits(),
+                    );
+                    if had_cmd || last_pub.as_ref() != Some(&key) {
+                        last_pub = Some(key);
+                        if let Ok(mut guard) = cache_bg.lock() {
+                            *guard = snap;
+                        }
                     }
                 }
             })

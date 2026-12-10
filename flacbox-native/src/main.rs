@@ -120,6 +120,13 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_icon(Arc::new(icon));
     }
 
+    #[cfg(not(windows))]
+    let native_options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    #[cfg(windows)]
     let native_options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,

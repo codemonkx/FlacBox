@@ -140,7 +140,8 @@ fn open_db() -> Result<Connection, String> {
          );
          CREATE TABLE IF NOT EXISTS watched_folders (
              path TEXT PRIMARY KEY
-         );",
+         );
+         CREATE INDEX IF NOT EXISTS idx_tracks_date_added ON tracks(date_added DESC, path);",
     )
     .map_err(|e| e.to_string())?;
     let _ = conn.execute(
@@ -155,7 +156,7 @@ pub fn load_library() -> Result<LibraryData, String> {
     let mut stmt = conn
         .prepare(
             "SELECT path, size, title, artist, album, album_artist,
-                    duration_ms, codec, art, cover_file, lrc
+                    duration_ms, codec, art, cover_file
              FROM tracks ORDER BY date_added DESC, path",
         )
         .map_err(|e| e.to_string())?;
@@ -176,7 +177,7 @@ pub fn load_library() -> Result<LibraryData, String> {
                 bitrate: None,
                 art: r.get(8)?,
                 cover_file: r.get(9)?,
-                lrc: r.get(10)?,
+                lrc: None,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -187,6 +188,19 @@ pub fn load_library() -> Result<LibraryData, String> {
         tracks,
         watched_folders,
     })
+}
+
+pub fn load_track_lrc(path: &str) -> Option<String> {
+    if let Ok(conn) = open_db() {
+        if let Ok(Some(lrc)) = conn.query_row(
+            "SELECT lrc FROM tracks WHERE path = ?1",
+            params![path],
+            |r| r.get::<_, Option<String>>(0),
+        ) {
+            return Some(lrc);
+        }
+    }
+    read_sidecar_lrc(Path::new(path))
 }
 
 fn load_watched_folders(conn: &Connection) -> Vec<String> {
@@ -260,18 +274,29 @@ pub fn scan_paths(paths: &[PathBuf]) -> Result<Vec<ScannedTrack>, String> {
         }
     }
 
+    let mut conn = open_db()?;
+    scan_paths_inner(&mut conn, &watched, &audio_files)
+}
+
+fn scan_paths_inner(
+    conn: &mut Connection,
+    watched: &[String],
+    audio_files: &[PathBuf],
+) -> Result<Vec<ScannedTrack>, String> {
+    if audio_files.is_empty() {
+        return Ok(Vec::new());
+    }
     let cache_dir = app_data_dir()?.join("cache").join("covers");
-    let _ = fs::create_dir_all(&cache_dir);
+    fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
 
     let scanned: Vec<(ScannedTrack, u64)> = audio_files
         .par_iter()
         .filter_map(|p| scan_single_file(p, &cache_dir))
         .collect();
 
-    let mut conn = open_db()?;
     let now_ms = unix_now_ms() as i64;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    for folder in &watched {
+    for folder in watched {
         let _ = tx.execute(
             "INSERT OR IGNORE INTO watched_folders (path) VALUES (?1)",
             params![folder],
@@ -302,11 +327,17 @@ pub fn scan_paths(paths: &[PathBuf]) -> Result<Vec<ScannedTrack>, String> {
     }
     tx.commit().map_err(|e| e.to_string())?;
 
-    Ok(scanned.into_iter().map(|(t, _)| t).collect())
+    Ok(scanned
+        .into_iter()
+        .map(|(mut t, _)| {
+            t.lrc = None;
+            t
+        })
+        .collect())
 }
 
 pub fn incremental_sync() -> Result<IncrementalSyncResult, String> {
-    let conn = open_db()?;
+    let mut conn = open_db()?;
     let watched = load_watched_folders(&conn);
     let mut existing_paths = HashSet::new();
     {
@@ -346,7 +377,6 @@ pub fn incremental_sync() -> Result<IncrementalSyncResult, String> {
     }
 
     if !removed_paths.is_empty() {
-        let mut conn = open_db()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         for p in &removed_paths {
             let _ = tx.execute("DELETE FROM tracks WHERE path = ?1", params![p]);
@@ -357,7 +387,7 @@ pub fn incremental_sync() -> Result<IncrementalSyncResult, String> {
     let new_tracks = if new_files.is_empty() {
         Vec::new()
     } else {
-        scan_paths(&new_files)?
+        scan_paths_inner(&mut conn, &watched, &new_files)?
     };
 
     Ok(IncrementalSyncResult {

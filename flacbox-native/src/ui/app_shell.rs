@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader},
     path::PathBuf,
     sync::mpsc,
@@ -16,9 +17,9 @@ use crate::{
     desktop_media::{DesktopMedia, MediaCmd, MediaState},
     library_store::{
         build_albums, build_artists, incremental_sync, load_library, load_session,
-        load_state, prune_missing_tracks, rebuild_artwork_cache, remove_watched_folder,
-        save_session, save_state, scan_paths, AlbumInfo, ArtistInfo, PersistedState, ScannedTrack,
-        SessionState,
+        load_state, load_track_lrc, prune_missing_tracks, rebuild_artwork_cache,
+        remove_watched_folder, save_session, save_state, scan_paths, AlbumInfo, ArtistInfo,
+        PersistedState, ScannedTrack, SessionState,
     },
     library_watcher::{LibraryWatcher, SyncBatch},
 };
@@ -70,9 +71,15 @@ pub struct FlacBoxApp {
     active_cover_path: Option<String>,
     active_cover_texture: Option<egui::TextureHandle>,
     tracks: Vec<ScannedTrack>,
+    track_index_by_path: HashMap<String, usize>,
     albums: Vec<AlbumInfo>,
     recent_albums: Vec<AlbumInfo>,
+    hires_albums: Vec<AlbumInfo>,
     artists: Vec<ArtistInfo>,
+    cached_album_detail_name: Option<String>,
+    cached_album_detail_indices: Vec<usize>,
+    active_track_lrc_path: Option<String>,
+    active_track_with_lrc: Option<ScannedTrack>,
     watched_folders: Vec<String>,
     devices: Vec<String>,
     selected_device: Option<String>,
@@ -302,9 +309,15 @@ impl FlacBoxApp {
             active_cover_path: None,
             active_cover_texture: None,
             tracks: Vec::new(),
+            track_index_by_path: HashMap::new(),
             albums: Vec::new(),
             recent_albums: Vec::new(),
+            hires_albums: Vec::new(),
             artists: Vec::new(),
+            cached_album_detail_name: None,
+            cached_album_detail_indices: Vec::new(),
+            active_track_lrc_path: None,
+            active_track_with_lrc: None,
             watched_folders: Vec::new(),
             devices: Vec::new(),
             selected_device: None,
@@ -363,8 +376,14 @@ impl FlacBoxApp {
     }
 
     fn rebuild_indexes(&mut self) {
-        self.recent_albums = build_albums(&self.tracks);
-        let mut sorted_albums = self.recent_albums.clone();
+        self.track_index_by_path = self
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.path.clone(), i))
+            .collect();
+        let mut recent = build_albums(&self.tracks);
+        let mut sorted_albums = recent.clone();
         sorted_albums.sort_by(|a, b| {
             a.title
                 .trim()
@@ -377,13 +396,34 @@ impl FlacBoxApp {
                         .cmp(&b.artist.trim().to_lowercase())
                 })
         });
+        recent.truncate(20);
+        self.recent_albums = recent;
+        self.hires_albums = sorted_albums.iter().filter(|a| a.is_hires).cloned().collect();
         self.albums = sorted_albums;
         self.artists = build_artists(&self.tracks);
+        if let Some(album_name) = self.cached_album_detail_name.as_deref() {
+            self.cached_album_detail_indices = self
+                .tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.album == album_name)
+                .map(|(i, _)| i)
+                .collect();
+        } else {
+            self.cached_album_detail_indices.clear();
+        }
+        self.active_track_lrc_path = None;
+        self.active_track_with_lrc = None;
+    }
+
+    fn track_by_path(&self, path: &str) -> Option<&ScannedTrack> {
+        let idx = *self.track_index_by_path.get(path)?;
+        self.tracks.get(idx)
     }
 
     fn current_track(&self) -> Option<&ScannedTrack> {
         let path = self.current_path.as_deref()?;
-        self.tracks.iter().find(|t| t.path == path)
+        self.track_by_path(path)
     }
 
     fn play_path(&mut self, path: &str, autoplay: bool) {
@@ -403,10 +443,6 @@ impl FlacBoxApp {
         self.last_prepared_pair = None;
         let _ = self.audio.open(path.to_string(), Some(0), autoplay);
         self.persisted.last_path = Some(path.to_string());
-        let st = self.persisted.clone();
-        std::thread::spawn(move || {
-            let _ = save_state(&st);
-        });
         self.sync_media_metadata(autoplay);
     }
 
@@ -537,6 +573,16 @@ impl FlacBoxApp {
     }
 
     fn open_album_detail(&mut self, album: String, origin_rect: Option<egui::Rect>) {
+        if self.cached_album_detail_name.as_deref() != Some(album.as_str()) {
+            self.cached_album_detail_indices = self
+                .tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.album == album)
+                .map(|(i, _)| i)
+                .collect();
+            self.cached_album_detail_name = Some(album.clone());
+        }
         self.selected_album = Some(album);
         self.album_origin_rect = origin_rect;
         self.album_detail_open = true;
@@ -1318,7 +1364,7 @@ impl eframe::App for FlacBoxApp {
                     };
                     let lock_scroll = self.album_detail_t > 0.001;
                     let active_album = cur_path
-                        .and_then(|p| self.tracks.iter().find(|t| t.path == p))
+                        .and_then(|p| self.track_by_path(p))
                         .map(|t| t.album.clone());
                     let active_album_ref = active_album.as_deref();
                     let panel_rect = padded_rect;
@@ -1403,8 +1449,6 @@ impl eframe::App for FlacBoxApp {
                             }
                         }
                         NavView::HiRes => {
-                            let hires_albums: Vec<AlbumInfo> =
-                                self.albums.iter().filter(|a| a.is_hires).cloned().collect();
                             if dialog_active {
                                 if grid_alpha > 0.005 {
                                     ui.allocate_new_ui(
@@ -1415,7 +1459,7 @@ impl eframe::App for FlacBoxApp {
                                             let _ = render_albums_view(
                                                 ui,
                                                 ctx,
-                                                &hires_albums,
+                                                &self.hires_albums,
                                                 active_album_ref,
                                                 snap.playing,
                                                 hidden_album,
@@ -1431,7 +1475,7 @@ impl eframe::App for FlacBoxApp {
                                 render_albums_view(
                                     ui,
                                     ctx,
-                                    &hires_albums,
+                                    &self.hires_albums,
                                     active_album_ref,
                                     snap.playing,
                                     None,
@@ -1498,9 +1542,9 @@ impl eframe::App for FlacBoxApp {
                             if let Some(album) = self.albums.iter().find(|a| a.title == album_name)
                             {
                                 let album_tracks: Vec<&ScannedTrack> = self
-                                    .tracks
+                                    .cached_album_detail_indices
                                     .iter()
-                                    .filter(|t| t.album == album_name)
+                                    .filter_map(|&idx| self.tracks.get(idx))
                                     .collect();
                                 let mut detail_act = None;
                                 ui.allocate_new_ui(
@@ -1532,10 +1576,11 @@ impl eframe::App for FlacBoxApp {
             let screen = ctx.screen_rect();
             let content_rect = screen;
 
-            let current = self
-                .current_path
-                .as_deref()
-                .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+            let current = self.current_path.as_deref().and_then(|p| {
+                self.track_index_by_path
+                    .get(p)
+                    .and_then(|&idx| self.tracks.get(idx))
+            });
             transport_action = render_transport_bar(
                 ctx,
                 content_rect,
@@ -1556,21 +1601,39 @@ impl eframe::App for FlacBoxApp {
         }
 
         // 4. Full-Screen LyricsView Overlay (Order::Foreground)
-        let up_next_track = self
-            .queue
-            .first()
-            .and_then(|p| self.tracks.iter().find(|t| &t.path == p));
-        let current_for_lyrics = self
-            .current_path
-            .as_deref()
-            .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+        let up_next_track = self.queue.first().and_then(|p| {
+            self.track_index_by_path
+                .get(p)
+                .and_then(|&idx| self.tracks.get(idx))
+        });
+        let current_for_lyrics = self.current_path.as_deref().and_then(|p| {
+            self.track_index_by_path
+                .get(p)
+                .and_then(|&idx| self.tracks.get(idx))
+        });
+        if self.lyrics_open || self.lyrics_transition > 0.001 {
+            if self.active_track_lrc_path != self.current_path {
+                self.active_track_lrc_path = self.current_path.clone();
+                self.active_track_with_lrc = current_for_lyrics.cloned().map(|mut t| {
+                    t.lrc = load_track_lrc(&t.path);
+                    t
+                });
+            }
+        } else if self.active_track_with_lrc.is_some() {
+            self.active_track_lrc_path = None;
+            self.active_track_with_lrc = None;
+        }
+        let lyrics_current = self
+            .active_track_with_lrc
+            .as_ref()
+            .or(current_for_lyrics);
         let lyrics_action = render_lyrics_overlay(
             ctx,
             self.lyrics_open,
             self.lyrics_transition,
             self.pill_artwork_rect,
             &mut self.lyrics_state,
-            current_for_lyrics,
+            lyrics_current,
             up_next_track,
             &snap,
             self.shuffle,
@@ -1581,10 +1644,11 @@ impl eframe::App for FlacBoxApp {
         );
 
         // 5. Floating UpNextDrawer Popover (Order::Tooltip, above LyricsView & CentralPanel)
-        let current_for_queue = self
-            .current_path
-            .as_deref()
-            .and_then(|p| self.tracks.iter().find(|t| t.path == p));
+        let current_for_queue = self.current_path.as_deref().and_then(|p| {
+            self.track_index_by_path
+                .get(p)
+                .and_then(|&idx| self.tracks.get(idx))
+        });
         let up_next_action = render_up_next_popover(
             ctx,
             self.up_next_open,
@@ -1610,7 +1674,7 @@ impl eframe::App for FlacBoxApp {
             let card_w = 216.0;
             let card_h = (screen.height() - 120.0).max(260.0);
 
-            let hires_count = self.albums.iter().filter(|a| a.is_hires).count();
+            let hires_count = self.hires_albums.len();
             egui::Area::new(egui::Id::new("floating_glass_sidebar"))
                 .order(egui::Order::Foreground)
                 .movable(false)

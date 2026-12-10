@@ -1,6 +1,6 @@
 [package]
 name = "flacbox-native"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 description = "FlacBox — Pure-Rust native eframe + wgpu desktop player"
 

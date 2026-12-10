@@ -71,6 +71,7 @@ pub struct FlacBoxApp {
     active_cover_texture: Option<egui::TextureHandle>,
     tracks: Vec<ScannedTrack>,
     albums: Vec<AlbumInfo>,
+    recent_albums: Vec<AlbumInfo>,
     artists: Vec<ArtistInfo>,
     watched_folders: Vec<String>,
     devices: Vec<String>,
@@ -302,6 +303,7 @@ impl FlacBoxApp {
             active_cover_texture: None,
             tracks: Vec::new(),
             albums: Vec::new(),
+            recent_albums: Vec::new(),
             artists: Vec::new(),
             watched_folders: Vec::new(),
             devices: Vec::new(),
@@ -361,7 +363,21 @@ impl FlacBoxApp {
     }
 
     fn rebuild_indexes(&mut self) {
-        self.albums = build_albums(&self.tracks);
+        self.recent_albums = build_albums(&self.tracks);
+        let mut sorted_albums = self.recent_albums.clone();
+        sorted_albums.sort_by(|a, b| {
+            a.title
+                .trim()
+                .to_lowercase()
+                .cmp(&b.title.trim().to_lowercase())
+                .then_with(|| {
+                    a.artist
+                        .trim()
+                        .to_lowercase()
+                        .cmp(&b.artist.trim().to_lowercase())
+                })
+        });
+        self.albums = sorted_albums;
         self.artists = build_artists(&self.tracks);
     }
 
@@ -1301,7 +1317,7 @@ impl eframe::App for FlacBoxApp {
                                                 ui,
                                                 ctx,
                                                 &self.tracks,
-                                                &self.albums,
+                                                &self.recent_albums,
                                                 cur_path,
                                                 active_album_ref,
                                                 snap.playing,
@@ -1319,7 +1335,7 @@ impl eframe::App for FlacBoxApp {
                                     ui,
                                     ctx,
                                     &self.tracks,
-                                    &self.albums,
+                                    &self.recent_albums,
                                     cur_path,
                                     active_album_ref,
                                     snap.playing,

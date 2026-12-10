@@ -346,12 +346,12 @@ fn decode_cover_file(path: &str, size: CoverSize) -> Option<ColorImage> {
     ))
 }
 
-/// Decode embedded or folder cover artwork, capped at 1024px to keep RAM lean while staying sharp.
+/// Decode embedded or folder cover artwork, capped at 720px to keep RAM lean while staying sharp.
 pub fn decode_original_cover_image(track_path: &str) -> Option<ColorImage> {
     let bytes = crate::library_store::extract_original_cover_bytes(track_path)?;
     let img = image::load_from_memory(&bytes).ok()?;
-    let resized = if img.width() > 1024 || img.height() > 1024 {
-        img.resize(1024, 1024, image::imageops::FilterType::Triangle)
+    let resized = if img.width() > 720 || img.height() > 720 {
+        img.resize(720, 720, image::imageops::FilterType::Triangle)
     } else {
         img
     };

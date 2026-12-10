@@ -229,35 +229,19 @@ fn configure_fonts(ctx: &egui::Context) {
         }
     }
 
-    // Unicode fallback fonts (Tamil, CJK, Emoji)
+    // Unicode fallback fonts (Tamil/Indic)
     let mut fallbacks: Vec<String> = Vec::new();
     #[cfg(not(windows))]
     {
-        let fallback_candidates: &[(&str, &[&str])] = &[
-            (
-                "noto_tamil",
-                &[
-                    "/usr/share/fonts/noto/NotoSansTamil-Bold.ttf",
-                    "/usr/share/fonts/noto/NotoSansTamil-Regular.ttf",
-                    "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
-                    "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
-                ],
-            ),
-            (
-                "noto_cjk",
-                &[
-                    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                ],
-            ),
-            (
-                "noto_emoji",
-                &[
-                    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
-                    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
-                ],
-            ),
-        ];
+        let fallback_candidates: &[(&str, &[&str])] = &[(
+            "noto_tamil",
+            &[
+                "/usr/share/fonts/noto/NotoSansTamil-Bold.ttf",
+                "/usr/share/fonts/noto/NotoSansTamil-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
+            ],
+        )];
 
         for (name, paths) in fallback_candidates {
             if let Some(bytes) = try_load_font(paths) {
@@ -275,8 +259,6 @@ fn configure_fonts(ctx: &egui::Context) {
     {
         let win_fallbacks: &[(&str, &[&str])] = &[
             ("win_tamil", &["NirmalaB.ttf", "Nirmala.ttf", "latha.ttf"]),
-            ("win_cjk", &["YuGothR.ttc", "msyh.ttc", "malgun.ttf"]),
-            ("win_emoji", &["seguiemj.ttf", "seguisym.ttf"]),
             ("win_segoe", &["segoeui.ttf", "segoeuib.ttf"]),
         ];
         for (name, files) in win_fallbacks {

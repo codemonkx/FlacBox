@@ -60,6 +60,9 @@ pub struct SymphoniaTrackDecoder {
     spec: StreamFormat,
     signal_spec: Option<SignalSpec>,
     prebuffered: VecDeque<f32>,
+    window_packet_bytes: u64,
+    window_decoded_frames: u64,
+    current_bitrate_kbps: u32,
 }
 
 impl SymphoniaTrackDecoder {
@@ -124,6 +127,9 @@ impl SymphoniaTrackDecoder {
             },
             signal_spec: None,
             prebuffered: VecDeque::new(),
+            window_packet_bytes: 0,
+            window_decoded_frames: 0,
+            current_bitrate_kbps: 0,
         };
 
         // Decode the first audio packet immediately so ALAC/MP4 and VBR tracks
@@ -145,6 +151,10 @@ impl SymphoniaTrackDecoder {
         self.spec
     }
 
+    pub fn current_bitrate_kbps(&self) -> u32 {
+        self.current_bitrate_kbps
+    }
+
     pub fn duration_ms(&self) -> Option<u64> {
         self.duration_ms
     }
@@ -163,6 +173,9 @@ impl SymphoniaTrackDecoder {
             )
             .map_err(|e| format!("seek failed: {e}"))?;
         self.decoder.reset();
+        self.window_packet_bytes = 0;
+        self.window_decoded_frames = 0;
+        self.current_bitrate_kbps = 0;
 
         let landed_ms = if let Some(base) = self.time_base {
             let t = base.calc_time(seeked.actual_ts);
@@ -192,6 +205,9 @@ impl SymphoniaTrackDecoder {
                 }
                 Err(SymphoniaError::ResetRequired) => {
                     self.decoder.reset();
+        self.window_packet_bytes = 0;
+        self.window_decoded_frames = 0;
+        self.current_bitrate_kbps = 0;
                     continue;
                 }
                 Err(err) => return Err(format!("format read error: {err}")),
@@ -200,11 +216,13 @@ impl SymphoniaTrackDecoder {
             if packet.track_id() != self.track_id {
                 continue;
             }
+            let pkt_bytes = packet.buf().len() as u64;
 
             match self.decoder.decode(&packet) {
                 Ok(decoded) => {
                     let spec = *decoded.spec();
-                    self.spec.sample_rate = spec.rate.max(1);
+                    let sr = spec.rate.max(1);
+                    self.spec.sample_rate = sr;
                     self.spec.channels = spec.channels.count().max(1) as u16;
                     self.signal_spec = Some(spec);
 
@@ -212,7 +230,27 @@ impl SymphoniaTrackDecoder {
                     if frames == 0 {
                         continue;
                     }
-                    let mut buf = SampleBuffer::<f32>::new(frames as u64, spec);
+                    let frames_u64 = frames as u64;
+                    let sr_u64 = sr as u64;
+                    self.window_packet_bytes = self.window_packet_bytes.saturating_add(pkt_bytes);
+                    self.window_decoded_frames =
+                        self.window_decoded_frames.saturating_add(frames_u64);
+                    if self.current_bitrate_kbps == 0 {
+                        self.current_bitrate_kbps = ((pkt_bytes * 8 * sr_u64)
+                            / (frames_u64 * 1000))
+                            .min(u32::MAX as u64)
+                            as u32;
+                    }
+                    if self.window_decoded_frames >= sr_u64 {
+                        let kbps = ((self.window_packet_bytes * 8 * sr_u64)
+                            / (self.window_decoded_frames * 1000))
+                            .min(u32::MAX as u64) as u32;
+                        self.current_bitrate_kbps = kbps;
+                        self.window_packet_bytes = 0;
+                        self.window_decoded_frames = 0;
+                    }
+
+                    let mut buf = SampleBuffer::<f32>::new(frames_u64, spec);
                     buf.copy_interleaved_ref(decoded);
                     out.extend_from_slice(buf.samples());
                     return Ok(true);
@@ -228,6 +266,9 @@ impl SymphoniaTrackDecoder {
                 }
                 Err(SymphoniaError::ResetRequired) => {
                     self.decoder.reset();
+        self.window_packet_bytes = 0;
+        self.window_decoded_frames = 0;
+        self.current_bitrate_kbps = 0;
                     continue;
                 }
                 Err(err) => return Err(format!("decode error: {err}")),
@@ -247,6 +288,7 @@ pub struct SharedAtomics {
     pub played_frames: AtomicU64,
     pub anchor_frames: AtomicU64,
     pub underruns: AtomicU64,
+    pub bitrate_kbps: AtomicU32,
     pub gapless_boundary: std::sync::Mutex<Option<GaplessBoundary>>,
 }
 
@@ -263,6 +305,7 @@ impl SharedAtomics {
             played_frames: AtomicU64::new(0),
             anchor_frames: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            bitrate_kbps: AtomicU32::new(0),
             gapless_boundary: std::sync::Mutex::new(None),
         }
     }
@@ -385,6 +428,9 @@ impl BitPerfectSession {
         };
 
         let atomics = Arc::new(SharedAtomics::new(autoplay, gain, bit_perfect));
+        atomics
+            .bitrate_kbps
+            .store(decoder.current_bitrate_kbps(), Ordering::Relaxed);
         let anchor_frames = (anchor_ms * format.sample_rate as u64) / 1000;
         atomics.anchor_frames.store(anchor_frames, Ordering::Release);
 
@@ -568,6 +614,9 @@ fn run_decoder_loop(
                         landed_ms
                     });
                     atomics.playing.store(was_playing, Ordering::Release);
+                    atomics
+                        .bitrate_kbps
+                        .store(decoder.current_bitrate_kbps(), Ordering::Relaxed);
                     let _ = reply.send(res);
                 }
             }
@@ -582,7 +631,11 @@ fn run_decoder_loop(
             scratch.clear();
             offset = 0;
             match decoder.decode_next_f32(&mut scratch) {
-                Ok(true) => {}
+                Ok(true) => {
+                    atomics
+                        .bitrate_kbps
+                        .store(decoder.current_bitrate_kbps(), Ordering::Relaxed);
+                }
                 Ok(false) => {
                     if let Some(next) = pending_next.take() {
                         let next_fmt = next.decoder.spec();
@@ -591,6 +644,9 @@ fn run_decoder_loop(
                         decoder = next.decoder;
                         scratch = next.predecoded;
                         offset = 0;
+                        atomics
+                            .bitrate_kbps
+                            .store(decoder.current_bitrate_kbps(), Ordering::Relaxed);
                         if let Ok(mut g) = atomics.gapless_boundary.lock() {
                             *g = Some(GaplessBoundary {
                                 path: next.path,

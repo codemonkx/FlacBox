@@ -284,9 +284,32 @@ pub fn render_transport_bar(
                     });
                 }
 
+                let codec_label = if !snap.codec_name.is_empty() {
+                    snap.codec_name.as_str()
+                } else {
+                    track.codec.as_str()
+                };
+                let live_kbps_str = if snap.playing && snap.bitrate_kbps > 0 {
+                    if codec_label.is_empty() {
+                        Some(format!("{} kbps", snap.bitrate_kbps))
+                    } else {
+                        Some(format!("{codec_label} · {} kbps", snap.bitrate_kbps))
+                    }
+                } else {
+                    None
+                };
+                let kbps_w = live_kbps_str
+                    .as_ref()
+                    .map(|s| (s.chars().count() as f32 * 5.4 + 12.0).clamp(58.0, 122.0))
+                    .unwrap_or(0.0);
+                let artist_w = if kbps_w > 0.0 {
+                    (text_w - kbps_w - 6.0).max(40.0)
+                } else {
+                    text_w
+                };
                 let artist_rect = Rect::from_min_size(
                     Pos2::new(text_left, text_top + 16.0),
-                    egui::vec2(text_w, 15.0),
+                    egui::vec2(artist_w, 15.0),
                 );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(artist_rect), |ui| {
                     ui.add(
@@ -298,6 +321,24 @@ pub fn render_transport_bar(
                         .truncate(),
                     );
                 });
+                if let Some(kbps_text) = live_kbps_str {
+                    let kbps_rect = Rect::from_min_size(
+                        Pos2::new(center_rect.max.x - kbps_w, text_top + 17.0),
+                        egui::vec2(kbps_w, 14.0),
+                    );
+                    ui.painter().rect_filled(
+                        kbps_rect,
+                        CornerRadius::same(7),
+                        Color32::from_white_alpha(12),
+                    );
+                    ui.painter().text(
+                        kbps_rect.center(),
+                        Align2::CENTER_CENTER,
+                        &kbps_text,
+                        egui::FontId::proportional(9.5),
+                        Color32::from_white_alpha(175),
+                    );
+                }
 
                 // Integrated bottom progress bar (2.5px -> 4.5px on hover/drag)
                 let dur_ms = snap.duration_ms.unwrap_or(track.duration_ms);

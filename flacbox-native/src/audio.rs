@@ -34,6 +34,8 @@ pub struct AudioSnapshot {
     pub bit_depth: Option<u16>,
     pub channels: Option<u16>,
     pub codec: Option<String>,
+    pub codec_name: String,
+    pub bitrate_kbps: u32,
     pub underruns: u64,
 }
 
@@ -172,6 +174,8 @@ impl AudioEngine {
             bit_depth: None,
             channels: None,
             codec: None,
+            codec_name: String::new(),
+            bitrate_kbps: 0,
             underruns: 0,
         };
 
@@ -205,7 +209,7 @@ impl AudioEngine {
                     gapless_transition: gapless_bg,
                 };
 
-                let mut last_pub: Option<(u64, u64, bool, bool, u32)> = None;
+                let mut last_pub: Option<(u64, u64, bool, bool, u32, u32)> = None;
                 loop {
                     let recv_res = if inner.playing {
                         cmd_rx.recv_timeout(Duration::from_millis(25))
@@ -244,6 +248,7 @@ impl AudioEngine {
                         snap.playing,
                         snap.ended,
                         snap.volume.to_bits(),
+                        snap.bitrate_kbps,
                     );
                     if had_cmd || last_pub.as_ref() != Some(&key) {
                         last_pub = Some(key);
@@ -331,20 +336,24 @@ impl AudioEngine {
 
     fn snapshot_locked(inner: &mut Inner) -> AudioSnapshot {
         Self::sync_position(inner);
-        let (sample_rate, bit_depth, channels, underruns) = match &inner.session {
+        let (sample_rate, bit_depth, channels, underruns, bitrate_kbps) = match &inner.session {
             Some(s) => (
                 Some(s.format.sample_rate),
                 Some(s.format.bits_per_sample),
                 Some(s.format.channels),
                 s.underruns(),
+                s.atomics
+                    .bitrate_kbps
+                    .load(std::sync::atomic::Ordering::Relaxed),
             ),
-            None => (None, None, None, 0),
+            None => (None, None, None, 0, 0),
         };
         let codec = inner.path.as_ref().and_then(|p| {
             p.extension()
                 .and_then(|e| e.to_str())
                 .map(|e| e.to_ascii_uppercase())
         });
+        let codec_name = codec.clone().unwrap_or_default();
         AudioSnapshot {
             path: inner.path.as_ref().map(|p| p.to_string_lossy().to_string()),
             playing: inner.playing,
@@ -362,6 +371,8 @@ impl AudioEngine {
             bit_depth,
             channels,
             codec,
+            codec_name,
+            bitrate_kbps,
             underruns,
         }
     }

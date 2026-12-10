@@ -654,15 +654,37 @@ pub fn render_lyrics_overlay(
                             } else {
                                 "Plain Lyrics"
                             };
+                            let codec_label = if !snap.codec_name.is_empty() {
+                                snap.codec_name.clone()
+                            } else {
+                                format_codec_badge(&track.codec)
+                            };
                             let spec_str = if snap.bit_perfect {
+                                if snap.bitrate_kbps > 0 {
+                                    format!(
+                                        "BIT-PERFECT · {} · {} kbps · {}-bit / {:.1}kHz · {}",
+                                        codec_label,
+                                        snap.bitrate_kbps,
+                                        snap.bit_depth.unwrap_or(24),
+                                        snap.sample_rate.unwrap_or(44_100) as f32 / 1000.0,
+                                        lyrics_kind
+                                    )
+                                } else {
+                                    format!(
+                                        "BIT-PERFECT · {} · {}-bit / {:.1}kHz · {}",
+                                        codec_label,
+                                        snap.bit_depth.unwrap_or(24),
+                                        snap.sample_rate.unwrap_or(44_100) as f32 / 1000.0,
+                                        lyrics_kind
+                                    )
+                                }
+                            } else if snap.bitrate_kbps > 0 {
                                 format!(
-                                    "BIT-PERFECT · {}-bit / {:.1} kHz · {}",
-                                    snap.bit_depth.unwrap_or(24),
-                                    snap.sample_rate.unwrap_or(44_100) as f32 / 1000.0,
-                                    lyrics_kind
+                                    "{} · {} kbps · {}",
+                                    codec_label, snap.bitrate_kbps, lyrics_kind
                                 )
                             } else {
-                                format!("{} · {}", format_codec_badge(&track.codec), lyrics_kind)
+                                format!("{} · {}", codec_label, lyrics_kind)
                             };
                             ui.label(
                                 RichText::new(spec_str)

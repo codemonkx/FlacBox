@@ -283,6 +283,16 @@ fn scan_paths_inner(
     watched: &[String],
     audio_files: &[PathBuf],
 ) -> Result<Vec<ScannedTrack>, String> {
+    if !watched.is_empty() {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for folder in watched {
+            let _ = tx.execute(
+                "INSERT OR IGNORE INTO watched_folders (path) VALUES (?1)",
+                params![folder],
+            );
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    }
     if audio_files.is_empty() {
         return Ok(Vec::new());
     }
@@ -374,6 +384,17 @@ pub fn incremental_sync() -> Result<IncrementalSyncResult, String> {
                 }
             }
         }
+    }
+
+    if watched.is_empty() {
+        if !removed_paths.is_empty() {
+            conn.execute("DELETE FROM tracks", [])
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(IncrementalSyncResult {
+            new_tracks: Vec::new(),
+            removed_paths,
+        });
     }
 
     if !removed_paths.is_empty() {

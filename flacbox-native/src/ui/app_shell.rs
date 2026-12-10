@@ -933,7 +933,12 @@ impl FlacBoxApp {
                     removed_paths,
                 } => {
                     if !removed_paths.is_empty() {
-                        self.tracks.retain(|t| !removed_paths.contains(&t.path));
+                        let removed_set: std::collections::HashSet<&str> =
+                            removed_paths.iter().map(String::as_str).collect();
+                        self.tracks
+                            .retain(|t| !removed_set.contains(t.path.as_str()));
+                        self.queue.retain(|p| !removed_set.contains(p.as_str()));
+                        self.history.retain(|p| !removed_set.contains(p.as_str()));
                     }
                     for nt in new_tracks {
                         if !self.tracks.iter().any(|t| t.path == nt.path) {
@@ -941,6 +946,21 @@ impl FlacBoxApp {
                         }
                     }
                     self.rebuild_indexes();
+                    if let Some(sel_album) = self.selected_album.as_deref() {
+                        if !self.albums.iter().any(|a| a.title == sel_album) {
+                            self.selected_album = None;
+                            self.album_origin_rect = None;
+                            self.album_detail_open = false;
+                            self.album_detail_t = 0.0;
+                            self.cached_album_detail_name = None;
+                            self.cached_album_detail_indices.clear();
+                        }
+                    }
+                    if let Some(sel_artist) = self.selected_artist.as_deref() {
+                        if !self.artists.iter().any(|a| a.name == sel_artist) {
+                            self.selected_artist = None;
+                        }
+                    }
                 }
                 BgEvent::Imported(scanned) => {
                     self.importing = false;
@@ -2076,8 +2096,15 @@ impl eframe::App for FlacBoxApp {
                     self.watcher.set_folders(&self.watched_folders);
                     if self.watched_folders.is_empty() {
                         self.tracks.clear();
+                        self.queue.clear();
+                        self.history.clear();
                     } else if !removed.is_empty() {
-                        self.tracks.retain(|t| !removed.contains(&t.path));
+                        let removed_set: std::collections::HashSet<&str> =
+                            removed.iter().map(String::as_str).collect();
+                        self.tracks
+                            .retain(|t| !removed_set.contains(t.path.as_str()));
+                        self.queue.retain(|p| !removed_set.contains(p.as_str()));
+                        self.history.retain(|p| !removed_set.contains(p.as_str()));
                     }
                     self.rebuild_indexes();
                     if let Some(sel_album) = self.selected_album.as_deref() {
@@ -2086,6 +2113,8 @@ impl eframe::App for FlacBoxApp {
                             self.album_origin_rect = None;
                             self.album_detail_open = false;
                             self.album_detail_t = 0.0;
+                            self.cached_album_detail_name = None;
+                            self.cached_album_detail_indices.clear();
                         }
                     }
                     if let Some(sel_artist) = self.selected_artist.as_deref() {

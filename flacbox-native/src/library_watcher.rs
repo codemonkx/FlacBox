@@ -40,19 +40,20 @@ impl LibraryWatcher {
                             _watcher = build_watcher(&current_folders, fs_tx.clone());
                             if current_folders.is_empty() {
                                 debounce_deadline = None;
+                                while fs_rx.try_recv().is_ok() {}
                             }
                         }
                     }
 
                     match fs_rx.recv_timeout(Duration::from_millis(150)) {
                         Ok(Ok(ev)) => {
-                            if is_relevant_event(&ev) {
+                            if !current_folders.is_empty() && is_relevant_event(&ev) {
                                 debounce_deadline =
                                     Some(Instant::now() + Duration::from_millis(1500));
                             }
                             while let Ok(more) = fs_rx.try_recv() {
                                 if let Ok(more_ev) = more {
-                                    if is_relevant_event(&more_ev) {
+                                    if !current_folders.is_empty() && is_relevant_event(&more_ev) {
                                         debounce_deadline =
                                             Some(Instant::now() + Duration::from_millis(1500));
                                     }

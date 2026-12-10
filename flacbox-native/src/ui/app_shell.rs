@@ -927,6 +927,10 @@ impl FlacBoxApp {
                         }
                     }
                     self.persisted = state;
+                    if self.tracks.is_empty() && self.watched_folders.is_empty() {
+                        self.shuffle = false;
+                        self.repeat = "off".to_string();
+                    }
                 }
                 BgEvent::Synced {
                     new_tracks,
@@ -2098,6 +2102,13 @@ impl eframe::App for FlacBoxApp {
                         self.tracks.clear();
                         self.queue.clear();
                         self.history.clear();
+                        self.current_path = None;
+                        self.shuffle = false;
+                        self.repeat = "off".to_string();
+                        self.persisted.shuffle = Some(false);
+                        self.persisted.repeat = Some("off".to_string());
+                        let _ = save_state(&self.persisted);
+                        let _ = save_session(&self.current_session_state(0));
                     } else if !removed.is_empty() {
                         let removed_set: std::collections::HashSet<&str> =
                             removed.iter().map(String::as_str).collect();

@@ -22,6 +22,9 @@ rusqlite = { version = "0.31", features = ["bundled", "serde_json"] }
 walkdir = "2"
 rayon = "1.10"
 notify = "7"
+rustybuzz = "0.18"
+ttf-parser = "0.24"
+ab_glyph = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.9"

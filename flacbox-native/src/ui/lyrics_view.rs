@@ -17,6 +17,7 @@ use super::{
     karaoke_compat::lyrics::{from_raw_lrc, Lyrics, Sync as LyricSync},
     karaoke_compat::preset::Weight,
     karaoke_compat::theme as lyric_theme,
+    shaped_text::{needs_complex_shaping, ShapedLineTex, ShapedTextCache},
     theme,
 };
 
@@ -1376,6 +1377,7 @@ struct TeleprompterState {
     target_scroll_y: f32,
     scroll_initialized: bool,
     user_scroll_until: f64,
+    shaped_cache: ShapedTextCache,
 }
 
 struct TeleprompterLine {
@@ -1383,6 +1385,7 @@ struct TeleprompterLine {
     y_offset: f32,
     height: f32,
     galley: Arc<Galley>,
+    shaped: Option<ShapedLineTex>,
     blur_tex: Option<(TextureHandle, Rect)>,
 }
 
@@ -1405,8 +1408,10 @@ impl TeleprompterState {
     fn release_textures(&mut self) {
         for line in &mut self.lines {
             line.blur_tex = None;
+            line.shaped = None;
         }
         self.atlas_alpha = None;
+        self.shaped_cache.release_textures();
     }
 
     fn ensure_layout(
@@ -1438,26 +1443,41 @@ impl TeleprompterState {
 
         let mut built = Vec::with_capacity(lyrics.lines.len());
         let mut y_offset = 0.0_f32;
-        ctx.fonts(|fv| {
-            for line in &lyrics.lines {
-                let text = if line.text.trim().is_empty() {
-                    " ".to_string()
-                } else {
-                    line.text.clone()
-                };
-                let start_ms = line.start.max(0) as u64;
-                let galley = fv.layout(text, font.clone(), Color32::WHITE, wrap_width);
-                let height = galley.size().y.max(single_line_h);
-                built.push(TeleprompterLine {
-                    start_ms,
-                    y_offset,
-                    height,
-                    galley,
-                    blur_tex: None,
-                });
-                y_offset += height + line_spacing;
-            }
-        });
+        for line in &lyrics.lines {
+            let text = if line.text.trim().is_empty() {
+                " ".to_string()
+            } else {
+                line.text.clone()
+            };
+            let start_ms = line.start.max(0) as u64;
+            let shaped = if needs_complex_shaping(&text) {
+                self.shaped_cache.get_or_shape_line(
+                    ctx,
+                    &text,
+                    LYRIC_FONT_SIZE,
+                    wrap_width,
+                    ppp,
+                    BLUR_RADIUS_PX,
+                )
+            } else {
+                None
+            };
+            let galley = ctx.fonts(|fv| fv.layout(text, font.clone(), Color32::WHITE, wrap_width));
+            let (height, blur_tex) = if let Some(ref sh) = shaped {
+                (sh.logical_size.y.max(single_line_h), sh.blur_tex.clone())
+            } else {
+                (galley.size().y.max(single_line_h), None)
+            };
+            built.push(TeleprompterLine {
+                start_ms,
+                y_offset,
+                height,
+                galley,
+                shaped,
+                blur_tex,
+            });
+            y_offset += height + line_spacing;
+        }
 
         self.lines = built;
         self.ppp = ppp;
@@ -1484,7 +1504,7 @@ impl TeleprompterState {
     }
 
     fn ensure_blur_tex(&mut self, ctx: &egui::Context, idx: usize) {
-        if self.lines[idx].blur_tex.is_some() {
+        if self.lines[idx].blur_tex.is_some() || self.lines[idx].shaped.is_some() {
             return;
         }
         if self.atlas_alpha.is_none() {
@@ -1615,11 +1635,20 @@ impl TeleprompterState {
 
             if is_active {
                 // Active line: whole line uniformly crisp #FFFFFF (100% opacity, 32px Bold)
-                painter.galley_with_override_text_color(
-                    origin,
-                    line.galley.clone(),
-                    Color32::WHITE,
-                );
+                if let Some(shaped) = &line.shaped {
+                    painter.image(
+                        shaped.crisp_tex.id(),
+                        Rect::from_min_size(origin, shaped.logical_size),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    painter.galley_with_override_text_color(
+                        origin,
+                        line.galley.clone(),
+                        Color32::WHITE,
+                    );
+                }
             } else if let Some((tex, b_rect)) = &line.blur_tex {
                 // Previous & upcoming lines: light 1.3px Gaussian-blurred TextureHandle
                 let tex_rect = b_rect.translate(origin.to_vec2());

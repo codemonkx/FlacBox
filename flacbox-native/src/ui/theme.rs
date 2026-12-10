@@ -1,8 +1,14 @@
 #[cfg(not(windows))]
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
+
+static TAMIL_FONT_BYTES: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+
+pub fn tamil_font_bytes() -> Option<Arc<Vec<u8>>> {
+    TAMIL_FONT_BYTES.get().cloned()
+}
 
 // Surfaces (from design/FlacBox.figcraft frames 449-3110 & src/index.css)
 pub const CANVAS: Color32 = Color32::from_rgb(0x1C, 0x1C, 0x1E);
@@ -231,7 +237,9 @@ fn configure_fonts(ctx: &egui::Context) {
             (
                 "noto_tamil",
                 &[
+                    "/usr/share/fonts/noto/NotoSansTamil-Bold.ttf",
                     "/usr/share/fonts/noto/NotoSansTamil-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
                     "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
                 ],
             ),
@@ -253,6 +261,9 @@ fn configure_fonts(ctx: &egui::Context) {
 
         for (name, paths) in fallback_candidates {
             if let Some(bytes) = try_load_font(paths) {
+                if *name == "noto_tamil" {
+                    let _ = TAMIL_FONT_BYTES.set(Arc::new(bytes.clone()));
+                }
                 fonts
                     .font_data
                     .insert((*name).to_owned(), Arc::new(FontData::from_owned(bytes)));
@@ -263,13 +274,16 @@ fn configure_fonts(ctx: &egui::Context) {
     #[cfg(windows)]
     {
         let win_fallbacks: &[(&str, &[&str])] = &[
-            ("win_tamil", &["Nirmala.ttf", "NirmalaB.ttf", "latha.ttf"]),
+            ("win_tamil", &["NirmalaB.ttf", "Nirmala.ttf", "latha.ttf"]),
             ("win_cjk", &["YuGothR.ttc", "msyh.ttc", "malgun.ttf"]),
             ("win_emoji", &["seguiemj.ttf", "seguisym.ttf"]),
             ("win_segoe", &["segoeui.ttf", "segoeuib.ttf"]),
         ];
         for (name, files) in win_fallbacks {
             if let Some(bytes) = try_load_windows_font(files) {
+                if *name == "win_tamil" {
+                    let _ = TAMIL_FONT_BYTES.set(Arc::new(bytes.clone()));
+                }
                 fonts
                     .font_data
                     .insert((*name).to_owned(), Arc::new(FontData::from_owned(bytes)));

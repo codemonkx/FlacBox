@@ -969,46 +969,98 @@ fn open_alsa_direct_stream(
 
 #[cfg(windows)]
 fn open_wasapi_exclusive_stream(
-    _device_name: Option<&str>,
+    device_name: Option<&str>,
     format: StreamFormat,
     mut consumer: rtrb::Consumer<f32>,
     atomics: Arc<SharedAtomics>,
 ) -> Result<ActiveOutput, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&stop);
+    let target_device = device_name.map(|s| s.to_string());
     let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
+
+    #[derive(Clone, Copy)]
+    enum WasapiPack {
+        F32,
+        I32,
+        I24,
+        I16,
+    }
 
     let join = thread::Builder::new()
         .name("flacbox-wasapi-exclusive".to_string())
         .spawn(move || {
-            use wasapi::{Direction, SampleType, ShareMode, WaveFormat};
+            use wasapi::{DeviceCollection, Direction, SampleType, ShareMode, WaveFormat};
 
             wasapi::initialize_mta().ok();
             let setup = (|| -> Result<_, String> {
-                let device = wasapi::get_default_device(&Direction::Render)
-                    .map_err(|e| format!("WASAPI default device failed: {e}"))?;
+                let device = if let Some(ref target) = target_device {
+                    let collection = DeviceCollection::new(&Direction::Render)
+                        .map_err(|e| format!("WASAPI DeviceCollection failed: {e}"))?;
+                    collection
+                        .get_device_with_name(target)
+                        .or_else(|_| {
+                            let count = collection.get_nbr_devices().unwrap_or(0);
+                            let target_l = target.to_lowercase();
+                            for idx in 0..count {
+                                if let Ok(dev) = collection.get_device_at_index(idx) {
+                                    if let Ok(name) = dev.get_friendlyname() {
+                                        let nl = name.to_lowercase();
+                                        if nl.contains(&target_l) || target_l.contains(&nl) {
+                                            return Ok(dev);
+                                        }
+                                    }
+                                }
+                            }
+                            wasapi::get_default_device(&Direction::Render)
+                        })
+                        .map_err(|e| format!("WASAPI device lookup failed: {e}"))?
+                } else {
+                    wasapi::get_default_device(&Direction::Render)
+                        .map_err(|e| format!("WASAPI default device failed: {e}"))?
+                };
 
                 let mut audio_client = device
                     .get_iaudioclient()
                     .map_err(|e| format!("WASAPI get_iaudioclient failed: {e}"))?;
 
-                let desired = WaveFormat::new(
-                    32,
-                    32,
-                    &SampleType::Float,
-                    format.sample_rate as usize,
-                    format.channels as usize,
-                    None,
-                );
+                let sr = format.sample_rate as usize;
+                let ch = format.channels.max(1) as usize;
+                let candidates = [
+                    WaveFormat::new(32, 24, &SampleType::Int, sr, ch, None),
+                    WaveFormat::new(32, 32, &SampleType::Int, sr, ch, None),
+                    WaveFormat::new(16, 16, &SampleType::Int, sr, ch, None),
+                    WaveFormat::new(32, 32, &SampleType::Float, sr, ch, None),
+                ];
 
-                let supported = audio_client
-                    .is_supported_exclusive_with_quirks(&desired)
-                    .map_err(|e| format!("WASAPI format negotiation failed: {e}"))?;
+                let mut negotiated = None;
+                let mut last_err = String::new();
+                for cand in &candidates {
+                    match audio_client.is_supported_exclusive_with_quirks(cand) {
+                        Ok(fmt) => {
+                            negotiated = Some(fmt);
+                            break;
+                        }
+                        Err(e) => last_err = format!("{e}"),
+                    }
+                }
+                let supported = negotiated
+                    .ok_or_else(|| format!("WASAPI format negotiation failed: {last_err}"))?;
 
-                let (def_period, min_period) = audio_client
+                let subformat = supported.get_subformat().unwrap_or(SampleType::Int);
+                let container_bits = supported.get_bitspersample();
+                let pack = match (subformat, container_bits) {
+                    (SampleType::Float, 32) => WasapiPack::F32,
+                    (SampleType::Int, 32) => WasapiPack::I32,
+                    (SampleType::Int, 24) => WasapiPack::I24,
+                    (SampleType::Int, 16) => WasapiPack::I16,
+                    _ => WasapiPack::I32,
+                };
+
+                let (default_period, _min_period) = audio_client
                     .get_periods()
                     .map_err(|e| format!("WASAPI get_periods failed: {e}"))?;
-                let period = min_period.max(def_period);
+                let period = default_period.max(100_000);
 
                 audio_client
                     .initialize_client(
@@ -1031,21 +1083,25 @@ fn open_wasapi_exclusive_stream(
                     .map_err(|e| format!("WASAPI buffer size failed: {e}"))?
                     as usize;
 
+                let bytes_per_frame = supported.get_blockalign() as usize;
+                let zero_buf = vec![0u8; buffer_frames * bytes_per_frame];
+                let _ = render_client.write_to_device(buffer_frames, &zero_buf, None);
+
                 audio_client
                     .start_stream()
                     .map_err(|e| format!("WASAPI start_stream failed: {e}"))?;
 
-                let bytes_per_frame = supported.get_blockalign() as usize;
                 Ok((
                     audio_client,
                     event_handle,
                     render_client,
                     buffer_frames,
                     bytes_per_frame,
+                    pack,
                 ))
             })();
 
-            let (audio_client, event_handle, render_client, buffer_frames, bytes_per_frame) =
+            let (audio_client, event_handle, render_client, buffer_frames, bytes_per_frame, pack) =
                 match setup {
                     Ok(v) => {
                         let _ = init_tx.send(Ok(()));
@@ -1074,11 +1130,45 @@ fn open_wasapi_exclusive_stream(
                     channels,
                     |i, v| f32_buf[i] = v,
                 );
-                for (i, &v) in f32_buf[..sample_count].iter().enumerate() {
-                    let bytes = v.to_le_bytes();
-                    let base = i * 4;
-                    if base + 4 <= raw_buf.len() {
-                        raw_buf[base..base + 4].copy_from_slice(&bytes);
+                match pack {
+                    WasapiPack::F32 => {
+                        for (i, &v) in f32_buf[..sample_count].iter().enumerate() {
+                            let bytes = v.to_le_bytes();
+                            let base = i * 4;
+                            if base + 4 <= raw_buf.len() {
+                                raw_buf[base..base + 4].copy_from_slice(&bytes);
+                            }
+                        }
+                    }
+                    WasapiPack::I32 => {
+                        for (i, &v) in f32_buf[..sample_count].iter().enumerate() {
+                            let sample = (v.clamp(-1.0, 1.0) * 2_147_483_647.0) as i32;
+                            let bytes = sample.to_le_bytes();
+                            let base = i * 4;
+                            if base + 4 <= raw_buf.len() {
+                                raw_buf[base..base + 4].copy_from_slice(&bytes);
+                            }
+                        }
+                    }
+                    WasapiPack::I24 => {
+                        for (i, &v) in f32_buf[..sample_count].iter().enumerate() {
+                            let sample = (v.clamp(-1.0, 1.0) * 8_388_607.0) as i32;
+                            let bytes = sample.to_le_bytes();
+                            let base = i * 3;
+                            if base + 3 <= raw_buf.len() {
+                                raw_buf[base..base + 3].copy_from_slice(&bytes[..3]);
+                            }
+                        }
+                    }
+                    WasapiPack::I16 => {
+                        for (i, &v) in f32_buf[..sample_count].iter().enumerate() {
+                            let sample = (v.clamp(-1.0, 1.0) * 32_767.0) as i16;
+                            let bytes = sample.to_le_bytes();
+                            let base = i * 2;
+                            if base + 2 <= raw_buf.len() {
+                                raw_buf[base..base + 2].copy_from_slice(&bytes);
+                            }
+                        }
                     }
                 }
                 let _ = render_client.write_to_device(

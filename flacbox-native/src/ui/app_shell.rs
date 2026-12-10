@@ -1156,6 +1156,51 @@ impl FlacBoxApp {
 
 impl eframe::App for FlacBoxApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if is_minimized {
+            self.poll_background(ctx);
+            self.poll_ipc(ctx);
+            self.poll_media_keys(ctx);
+            let mut snap = self.audio.snapshot();
+            if let Some(new_path) = self.audio.take_gapless_transition() {
+                if let Some(prev) = self.current_path.take() {
+                    if prev != new_path {
+                        self.history.insert(0, prev);
+                        self.history.truncate(30);
+                    }
+                }
+                if self.queue.first().is_some_and(|q| q == &new_path) {
+                    self.queue.remove(0);
+                }
+                self.current_path = Some(new_path.clone());
+                self.persisted.last_path = Some(new_path);
+                self.last_prepared_pair = None;
+                snap = self.audio.snapshot();
+            }
+            if snap.playing {
+                let dur = snap
+                    .duration_ms
+                    .or_else(|| self.current_track().map(|t| t.duration_ms))
+                    .unwrap_or(0);
+                if dur > 0 && dur.saturating_sub(snap.position_ms) <= 3_000 {
+                    if let (Some(cur), Some(next_p)) =
+                        (self.current_path.clone(), self.next_track_path())
+                    {
+                        if self.last_prepared_pair.as_ref() != Some(&(cur.clone(), next_p.clone())) {
+                            self.audio.prepare_next(Some(next_p.clone()));
+                            self.last_prepared_pair = Some((cur, next_p));
+                        }
+                    }
+                }
+            }
+            self.sync_media_metadata(snap.playing);
+            if snap.ended {
+                self.play_next();
+            }
+            ctx.request_repaint_after(Duration::from_millis(if snap.playing { 100 } else { 500 }));
+            return;
+        }
+
         let mut wheel_vol_delta = 0.0_f32;
         let vol_hit_icon = self.volume_icon_rect.map(|r| r.expand(4.0));
         let vol_hit_pop = self.volume_popover_rect;
@@ -1285,7 +1330,7 @@ impl eframe::App for FlacBoxApp {
             };
             ctx.request_repaint_after(Duration::from_millis(interval_ms));
         } else {
-            ctx.request_repaint_after(Duration::from_secs(2));
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
 
         let mut sidebar_action = None;

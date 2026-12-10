@@ -112,6 +112,7 @@ fn main() -> eframe::Result<()> {
     let audio = AudioEngine::new();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("FlacBox")
+        .with_app_id("flacbox")
         .with_decorations(false)
         .with_transparent(!cfg!(windows))
         .with_inner_size([1440.0, 900.0])
@@ -124,6 +125,7 @@ fn main() -> eframe::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Glow,
+        vsync: false,
         ..Default::default()
     };
     #[cfg(windows)]

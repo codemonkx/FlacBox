@@ -52,32 +52,29 @@ impl LibraryWatcher {
                                     Some(Instant::now() + Duration::from_millis(1500));
                             }
                             while let Ok(more) = fs_rx.try_recv() {
-                                if let Ok(more_ev) = more {
-                                    if !current_folders.is_empty() && is_relevant_event(&more_ev) {
+                                if let Ok(more_ev) = more
+                                    && !current_folders.is_empty() && is_relevant_event(&more_ev) {
                                         debounce_deadline =
                                             Some(Instant::now() + Duration::from_millis(1500));
                                     }
-                                }
                             }
                         }
                         Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
 
-                    if let Some(deadline) = debounce_deadline {
-                        if Instant::now() >= deadline {
+                    if let Some(deadline) = debounce_deadline
+                        && Instant::now() >= deadline {
                             debounce_deadline = None;
-                            if let Ok(sync) = crate::library_store::incremental_sync() {
-                                if !sync.new_tracks.is_empty() || !sync.removed_paths.is_empty() {
+                            if let Ok(sync) = crate::library_store::incremental_sync()
+                                && (!sync.new_tracks.is_empty() || !sync.removed_paths.is_empty()) {
                                     let _ = on_sync.send(SyncBatch {
                                         new_tracks: sync.new_tracks,
                                         removed_paths: sync.removed_paths,
                                     });
                                     ctx.request_repaint();
                                 }
-                            }
                         }
-                    }
                 }
             })
             .ok();

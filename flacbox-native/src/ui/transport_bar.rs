@@ -488,13 +488,11 @@ pub fn render_transport_bar(
                     });
                 });
             });
-        if ctx.input(|i| i.pointer.any_click()) {
-            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
-                if !pop_rect.contains(p) && !sig_btn_rect.expand(4.0).contains(p) {
+        if ctx.input(|i| i.pointer.any_click())
+            && let Some(p) = ctx.input(|i| i.pointer.interact_pos())
+                && !pop_rect.contains(p) && !sig_btn_rect.expand(4.0).contains(p) {
                     ctx.data_mut(|d| d.insert_temp(sig_pop_id, false));
                 }
-            }
-        }
     }
 
     // Floating glass volume popover above the volume icon
@@ -559,14 +557,13 @@ pub fn render_transport_bar(
                     }
                 });
             });
-        if ctx.input(|i| i.pointer.any_click()) {
-            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
+        if ctx.input(|i| i.pointer.any_click())
+            && let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
                 let btn_rect = Rect::from_center_size(vol_anchor_center, egui::vec2(32.0, 32.0));
                 if !pop_rect.contains(p) && !btn_rect.contains(p) {
                     close_pop = true;
                 }
             }
-        }
         if close_pop {
             ctx.data_mut(|d| d.insert_temp(vol_pop_id, false));
         }
@@ -690,11 +687,10 @@ fn pill_bottom_seekbar(
         let fill_rect = Rect::from_min_size(track_rect.min, egui::vec2(fw, bar_h));
         ui.painter().rect_filled(fill_rect, r, Color32::WHITE);
     }
-    if enabled && (resp.clicked() || resp.dragged()) {
-        if let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
+    if enabled && (resp.clicked() || resp.dragged())
+        && let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
             return Some(((x - track_rect.min.x) / track_rect.width().max(1.0)).clamp(0.0, 1.0));
         }
-    }
     None
 }
 
@@ -732,11 +728,10 @@ fn pop_volume_slider(
     if enabled && (resp.hovered() || resp.dragged()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if enabled && (resp.clicked() || resp.dragged()) {
-        if let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
+    if enabled && (resp.clicked() || resp.dragged())
+        && let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
             return Some(((x - track_rect.min.x) / track_rect.width().max(1.0)).clamp(0.0, 1.0));
         }
-    }
     None
 }
 

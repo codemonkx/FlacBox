@@ -62,16 +62,9 @@ pub struct ShapedLineTex {
     pub blur_tex: Option<(TextureHandle, Rect)>,
 }
 
+#[derive(Default)]
 pub struct ShapedTextCache {
     entries: HashMap<u64, ShapedLineTex>,
-}
-
-impl Default for ShapedTextCache {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-        }
-    }
 }
 
 impl ShapedTextCache {
@@ -114,6 +107,9 @@ impl ShapedTextCache {
             blur_radius_px,
             key,
         )?;
+        if self.entries.len() >= 160 {
+            self.entries.clear();
+        }
         self.entries.insert(key, built.clone());
         Some(built)
     }

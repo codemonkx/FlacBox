@@ -114,6 +114,7 @@ pub fn render_songs_view(
     action
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_song_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

@@ -405,8 +405,8 @@ pub fn render_lyrics_overlay(
                                         egui::vec2((art_size - 78.0).max(120.0), 44.0),
                                         Sense::hover(),
                                     );
-                                    if carousel_t < 1.0 {
-                                        if let Some(prev) = state.prev_snapshot.as_ref() {
+                                    if carousel_t < 1.0
+                                        && let Some(prev) = state.prev_snapshot.as_ref() {
                                             paint_track_header_text(
                                                 ui.painter(),
                                                 header_rect,
@@ -416,7 +416,6 @@ pub fn render_lyrics_overlay(
                                                 meta_out_alpha * controls_t,
                                             );
                                         }
-                                    }
                                     paint_track_header_text(
                                         ui.painter(),
                                         header_rect,
@@ -1026,12 +1025,11 @@ fn apple_pill_slider(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    if enabled && (resp.clicked() || resp.dragged()) {
-        if let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
+    if enabled && (resp.clicked() || resp.dragged())
+        && let Some(Pos2 { x, .. }) = resp.interact_pointer_pos() {
             let next = ((x - track_rect.min.x) / track_rect.width().max(1.0)).clamp(0.0, 1.0);
             return Some(next);
         }
-    }
     None
 }
 
@@ -1960,6 +1958,7 @@ fn lerp_color32(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_track_cover_art(
     painter: &egui::Painter,
     ctx: &egui::Context,
@@ -1974,12 +1973,11 @@ fn paint_track_cover_art(
     if a == 0 {
         return;
     }
-    if let Some(cf) = cover_file {
-        if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Full720) {
+    if let Some(cf) = cover_file
+        && let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Full720) {
             paint_rounded_image(painter, rect, tex, rounding, Color32::from_white_alpha(a));
             return;
         }
-    }
     paint_art_variant(painter, rect, ArtVariant::from_str(art_variant), rounding);
 }
 

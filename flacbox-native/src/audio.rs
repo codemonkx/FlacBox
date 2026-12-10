@@ -284,8 +284,8 @@ impl AudioEngine {
     }
 
     fn sync_position(inner: &mut Inner) {
-        if inner.gapless_queued_for != inner.prepared_next_path {
-            if let Some(target) = inner.prepared_next_path.as_deref() {
+        if inner.gapless_queued_for != inner.prepared_next_path
+            && let Some(target) = inner.prepared_next_path.as_deref() {
                 let ready = inner
                     .prepared_ready
                     .lock()
@@ -297,9 +297,9 @@ impl AudioEngine {
                             None
                         }
                     });
-                if let Some((path, next, fmt)) = ready {
-                    if let Some(session) = &inner.session {
-                        if session.matches_hardware(
+                if let Some((path, next, fmt)) = ready
+                    && let Some(session) = &inner.session
+                        && session.matches_hardware(
                             fmt,
                             inner.output_mode,
                             inner.device_name.as_deref(),
@@ -307,10 +307,7 @@ impl AudioEngine {
                             session.queue_gapless(next);
                             inner.gapless_queued_for = Some(path);
                         }
-                    }
-                }
             }
-        }
         if let Some(session) = inner.session.as_mut() {
             if let Some(boundary) = session.take_gapless_if_reached() {
                 let new_path = boundary.path.to_string_lossy().to_string();
@@ -393,12 +390,11 @@ impl AudioEngine {
             } => Self::open_on_worker(inner, path, seek_ms, autoplay, cache),
             AudioCmd::Toggle => {
                 Self::sync_position(inner);
-                if inner.ended {
-                    if let Some(p) = inner.path.as_ref().map(|p| p.to_string_lossy().to_string()) {
+                if inner.ended
+                    && let Some(p) = inner.path.as_ref().map(|p| p.to_string_lossy().to_string()) {
                         Self::open_on_worker(inner, p, Some(0), true, cache);
                         return;
                     }
-                }
                 let next_playing = !inner.playing;
                 if let Some(session) = &inner.session {
                     session.set_playing(next_playing);
@@ -421,13 +417,12 @@ impl AudioEngine {
                     .duration_ms
                     .map(|d| position_ms.min(d))
                     .unwrap_or(position_ms);
-                if let Some(session) = &inner.session {
-                    if let Ok(landed) = session.seek_ms(target) {
+                if let Some(session) = &inner.session
+                    && let Ok(landed) = session.seek_ms(target) {
                         inner.position_ms = landed;
                         inner.ended = false;
                         return;
                     }
-                }
                 if let Some(p) = inner.path.as_ref().map(|p| p.to_string_lossy().to_string()) {
                     let was_playing = inner.playing;
                     Self::open_on_worker(inner, p, Some(target), was_playing, cache);

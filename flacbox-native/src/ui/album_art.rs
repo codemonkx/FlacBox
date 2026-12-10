@@ -109,8 +109,8 @@ impl CoverTextureCache {
                     } else {
                         None
                     };
-                    if image.is_none() {
-                        if let Some((track_path, album, artist)) = job.fallback.as_ref() {
+                    if image.is_none()
+                        && let Some((track_path, album, artist)) = job.fallback.as_ref() {
                             if let Some(cached) =
                                 ensure_cover_cached_for_track(track_path, album, artist)
                             {
@@ -120,7 +120,6 @@ impl CoverTextureCache {
                                 image = decode_original_cover_resized(track_path, job.key.size);
                             }
                         }
-                    }
                     let ctx = job.ctx.clone();
                     let _ = result_tx.send(DecodedImage {
                         key: job.key,
@@ -190,11 +189,10 @@ impl CoverTextureCache {
         cover_file: Option<&str>,
         first_track_path: &str,
     ) -> Option<(Color32, Color32)> {
-        if let Some(cf) = cover_file.map(str::trim).filter(|s| !s.is_empty()) {
-            if let Some(p) = self.palettes.get(cf) {
+        if let Some(cf) = cover_file.map(str::trim).filter(|s| !s.is_empty())
+            && let Some(p) = self.palettes.get(cf) {
                 return Some(*p);
             }
-        }
         let track_key = format!("track:{first_track_path}");
         self.palettes.get(&track_key).copied()
     }
@@ -238,10 +236,7 @@ impl CoverTextureCache {
     ) -> Option<TextureId> {
         let key_path = match cover_file.map(str::trim).filter(|s| !s.is_empty()) {
             Some(cf) => cf.to_string(),
-            None => match fallback_track {
-                Some(tp) => format!("track:{tp}"),
-                None => return None,
-            },
+            None => format!("track:{}", fallback_track?),
         };
         let key = CacheKey {
             epoch: self.epoch,

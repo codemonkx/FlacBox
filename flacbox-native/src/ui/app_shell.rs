@@ -49,7 +49,7 @@ enum BgEvent {
     Loaded {
         tracks: Vec<ScannedTrack>,
         watched_folders: Vec<String>,
-        state: PersistedState,
+        state: Box<PersistedState>,
         devices: Vec<String>,
     },
     Synced {
@@ -158,12 +158,11 @@ impl FlacBoxApp {
                             if trimmed == "RAISE" {
                                 let _ = ipc_tx.send(IpcCmd::Raise);
                                 ipc_ctx.request_repaint();
-                            } else if let Some(path) = trimmed.strip_prefix("OPEN:") {
-                                if !path.is_empty() {
+                            } else if let Some(path) = trimmed.strip_prefix("OPEN:")
+                                && !path.is_empty() {
                                     let _ = ipc_tx.send(IpcCmd::OpenFile(path.to_string()));
                                     ipc_ctx.request_repaint();
                                 }
-                            }
                         }
                     }
                 })
@@ -278,20 +277,19 @@ impl FlacBoxApp {
                     let _ = startup_tx.send(BgEvent::Loaded {
                         tracks: data.tracks,
                         watched_folders: data.watched_folders,
-                        state,
+                        state: Box::new(state),
                         devices,
                     });
                     ctx.request_repaint();
                 }
-                if let Ok(sync) = incremental_sync() {
-                    if !sync.new_tracks.is_empty() || !sync.removed_paths.is_empty() {
+                if let Ok(sync) = incremental_sync()
+                    && (!sync.new_tracks.is_empty() || !sync.removed_paths.is_empty()) {
                         let _ = startup_tx.send(BgEvent::Synced {
                             new_tracks: sync.new_tracks,
                             removed_paths: sync.removed_paths,
                         });
                         ctx.request_repaint();
                     }
-                }
             })
             .ok();
 
@@ -439,14 +437,12 @@ impl FlacBoxApp {
     }
 
     fn play_path_internal(&mut self, path: &str, autoplay: bool, record_history: bool) {
-        if record_history {
-            if let Some(prev) = self.current_path.take() {
-                if prev != path {
+        if record_history
+            && let Some(prev) = self.current_path.take()
+                && prev != path {
                     self.history.insert(0, prev);
                     self.history.truncate(30);
                 }
-            }
-        }
         self.current_path = Some(path.to_string());
         self.last_prepared_pair = None;
         let _ = self.audio.open(path.to_string(), Some(0), autoplay);
@@ -527,11 +523,10 @@ impl FlacBoxApp {
             thread::Builder::new()
                 .name("flacbox-cli-scan".to_string())
                 .spawn(move || {
-                    if let Ok(scanned) = scan_paths(&[pb]) {
-                        if !scanned.is_empty() {
+                    if let Ok(scanned) = scan_paths(&[pb])
+                        && !scanned.is_empty() {
                             let _ = tx.send(BgEvent::Imported(scanned));
                         }
-                    }
                 })
                 .ok();
         }
@@ -688,12 +683,11 @@ impl FlacBoxApp {
 
     fn play_next(&mut self) {
         self.lyrics_state.set_skip_direction(1);
-        if self.repeat == "one" {
-            if let Some(path) = self.current_path.clone() {
+        if self.repeat == "one"
+            && let Some(path) = self.current_path.clone() {
                 self.play_path(&path, true);
                 return;
             }
-        }
         if !self.queue.is_empty() {
             let next = self.queue.remove(0);
             self.play_path(&next, true);
@@ -732,8 +726,8 @@ impl FlacBoxApp {
             self.play_path_internal(&prev, true, false);
             return;
         }
-        if let Some(cur) = self.current_path.as_deref() {
-            if let Some(pos) = self.tracks.iter().position(|t| t.path == cur) {
+        if let Some(cur) = self.current_path.as_deref()
+            && let Some(pos) = self.tracks.iter().position(|t| t.path == cur) {
                 let prev_idx = if pos > 0 {
                     Some(pos - 1)
                 } else if self.repeat == "all" && !self.tracks.is_empty() {
@@ -748,7 +742,6 @@ impl FlacBoxApp {
                     let _ = self.audio.seek(0);
                 }
             }
-        }
     }
 
     fn trigger_import(&mut self, ctx: &egui::Context, folder: bool) {
@@ -928,9 +921,9 @@ impl FlacBoxApp {
                             .into_iter()
                             .filter(|p| std::path::Path::new(p).is_file())
                             .collect();
-                        if self.pending_open_files.is_empty() {
-                            if let Some(last) = session.last_path.as_deref() {
-                                if std::path::Path::new(last).is_file() {
+                        if self.pending_open_files.is_empty()
+                            && let Some(last) = session.last_path.as_deref()
+                                && std::path::Path::new(last).is_file() {
                                     self.current_path = Some(last.to_string());
                                     let _ = self.audio.open(
                                         last.to_string(),
@@ -939,8 +932,6 @@ impl FlacBoxApp {
                                     );
                                     self.sync_media_metadata(false);
                                 }
-                            }
-                        }
                     } else if self.pending_open_files.is_empty() {
                         if let Some(last) = state.last_path.as_deref() {
                             if self.tracks.iter().any(|t| t.path == last) {
@@ -952,7 +943,7 @@ impl FlacBoxApp {
                             self.current_path = Some(first.path.clone());
                         }
                     }
-                    self.persisted = state;
+                    self.persisted = *state;
                     if self.tracks.is_empty() && self.watched_folders.is_empty() {
                         self.shuffle = false;
                         self.repeat = "off".to_string();
@@ -976,8 +967,8 @@ impl FlacBoxApp {
                         }
                     }
                     self.rebuild_indexes();
-                    if let Some(sel_album) = self.selected_album.as_deref() {
-                        if !self.albums.iter().any(|a| a.title == sel_album) {
+                    if let Some(sel_album) = self.selected_album.as_deref()
+                        && !self.albums.iter().any(|a| a.title == sel_album) {
                             self.selected_album = None;
                             self.album_origin_rect = None;
                             self.album_detail_open = false;
@@ -985,12 +976,10 @@ impl FlacBoxApp {
                             self.cached_album_detail_name = None;
                             self.cached_album_detail_indices.clear();
                         }
-                    }
-                    if let Some(sel_artist) = self.selected_artist.as_deref() {
-                        if !self.artists.iter().any(|a| a.name == sel_artist) {
+                    if let Some(sel_artist) = self.selected_artist.as_deref()
+                        && !self.artists.iter().any(|a| a.name == sel_artist) {
                             self.selected_artist = None;
                         }
-                    }
                 }
                 BgEvent::Imported(scanned) => {
                     self.importing = false;
@@ -1222,12 +1211,11 @@ impl eframe::App for FlacBoxApp {
             self.poll_media_keys(ctx);
             let mut snap = self.audio.snapshot();
             if let Some(new_path) = self.audio.take_gapless_transition() {
-                if let Some(prev) = self.current_path.take() {
-                    if prev != new_path {
+                if let Some(prev) = self.current_path.take()
+                    && prev != new_path {
                         self.history.insert(0, prev);
                         self.history.truncate(30);
                     }
-                }
                 if self.queue.first().is_some_and(|q| q == &new_path) {
                     self.queue.remove(0);
                 }
@@ -1241,16 +1229,13 @@ impl eframe::App for FlacBoxApp {
                     .duration_ms
                     .or_else(|| self.current_track().map(|t| t.duration_ms))
                     .unwrap_or(0);
-                if dur > 0 && dur.saturating_sub(snap.position_ms) <= 3_000 {
-                    if let (Some(cur), Some(next_p)) =
+                if dur > 0 && dur.saturating_sub(snap.position_ms) <= 3_000
+                    && let (Some(cur), Some(next_p)) =
                         (self.current_path.clone(), self.next_track_path())
-                    {
-                        if self.last_prepared_pair.as_ref() != Some(&(cur.clone(), next_p.clone())) {
+                        && self.last_prepared_pair.as_ref() != Some(&(cur.clone(), next_p.clone())) {
                             self.audio.prepare_next(Some(next_p.clone()));
                             self.last_prepared_pair = Some((cur, next_p));
                         }
-                    }
-                }
             }
             self.sync_media_metadata(snap.playing);
             if snap.ended {
@@ -1271,13 +1256,12 @@ impl eframe::App for FlacBoxApp {
             if hover_vol {
                 let mut consumed = false;
                 for ev in &mut i.events {
-                    if let egui::Event::MouseWheel { delta, .. } = ev {
-                        if delta.y.abs() > 0.001 {
+                    if let egui::Event::MouseWheel { delta, .. } = ev
+                        && delta.y.abs() > 0.001 {
                             wheel_vol_delta += if delta.y > 0.0 { 0.05 } else { -0.05 };
                             *delta = egui::Vec2::ZERO;
                             consumed = true;
                         }
-                    }
                 }
                 if !consumed && i.raw_scroll_delta.y.abs() > 0.001 {
                     wheel_vol_delta += if i.raw_scroll_delta.y > 0.0 { 0.05 } else { -0.05 };
@@ -1294,12 +1278,10 @@ impl eframe::App for FlacBoxApp {
                     if let egui::Event::MouseWheel {
                         delta, modifiers, ..
                     } = ev
-                    {
-                        if !modifiers.ctrl {
+                        && !modifiers.ctrl {
                             delta.x *= 2.8;
                             delta.y *= 2.8;
                         }
-                    }
                 }
             }
         });
@@ -1342,12 +1324,11 @@ impl eframe::App for FlacBoxApp {
 
         let mut snap = self.audio.snapshot();
         if let Some(new_path) = self.audio.take_gapless_transition() {
-            if let Some(prev) = self.current_path.take() {
-                if prev != new_path {
+            if let Some(prev) = self.current_path.take()
+                && prev != new_path {
                     self.history.insert(0, prev);
                     self.history.truncate(30);
                 }
-            }
             if self.queue.first().is_some_and(|q| q == &new_path) {
                 self.queue.remove(0);
             }
@@ -1362,16 +1343,13 @@ impl eframe::App for FlacBoxApp {
                 .duration_ms
                 .or_else(|| self.current_track().map(|t| t.duration_ms))
                 .unwrap_or(0);
-            if dur > 0 && dur.saturating_sub(snap.position_ms) <= 3_000 {
-                if let (Some(cur), Some(next_p)) =
+            if dur > 0 && dur.saturating_sub(snap.position_ms) <= 3_000
+                && let (Some(cur), Some(next_p)) =
                     (self.current_path.clone(), self.next_track_path())
-                {
-                    if self.last_prepared_pair.as_ref() != Some(&(cur.clone(), next_p.clone())) {
+                    && self.last_prepared_pair.as_ref() != Some(&(cur.clone(), next_p.clone())) {
                         self.audio.prepare_next(Some(next_p.clone()));
                         self.last_prepared_pair = Some((cur, next_p));
                     }
-                }
-            }
         }
         if self.was_playing && !snap.playing {
             self.save_session_async(snap.position_ms);
@@ -1641,9 +1619,9 @@ impl eframe::App for FlacBoxApp {
                     };
                     });
 
-                    if dialog_active {
-                        if let Some(album_name) = self.selected_album.as_deref() {
-                            if let Some(album) = self.albums.iter().find(|a| a.title == album_name)
+                    if dialog_active
+                        && let Some(album_name) = self.selected_album.as_deref()
+                            && let Some(album) = self.albums.iter().find(|a| a.title == album_name)
                             {
                                 let album_tracks: Vec<&ScannedTrack> = self
                                     .cached_album_detail_indices
@@ -1670,8 +1648,6 @@ impl eframe::App for FlacBoxApp {
                                     view_action = detail_act;
                                 }
                             }
-                        }
-                    }
                 }
             });
 
@@ -2144,8 +2120,8 @@ impl eframe::App for FlacBoxApp {
                         self.history.retain(|p| !removed_set.contains(p.as_str()));
                     }
                     self.rebuild_indexes();
-                    if let Some(sel_album) = self.selected_album.as_deref() {
-                        if !self.albums.iter().any(|a| a.title == sel_album) {
+                    if let Some(sel_album) = self.selected_album.as_deref()
+                        && !self.albums.iter().any(|a| a.title == sel_album) {
                             self.selected_album = None;
                             self.album_origin_rect = None;
                             self.album_detail_open = false;
@@ -2153,12 +2129,10 @@ impl eframe::App for FlacBoxApp {
                             self.cached_album_detail_name = None;
                             self.cached_album_detail_indices.clear();
                         }
-                    }
-                    if let Some(sel_artist) = self.selected_artist.as_deref() {
-                        if !self.artists.iter().any(|a| a.name == sel_artist) {
+                    if let Some(sel_artist) = self.selected_artist.as_deref()
+                        && !self.artists.iter().any(|a| a.name == sel_artist) {
                             self.selected_artist = None;
                         }
-                    }
                 }
                 ViewAction::RescanLibrary => self.trigger_rescan(ctx),
                 ViewAction::PruneMissingTracks => {

@@ -191,15 +191,14 @@ pub fn load_library() -> Result<LibraryData, String> {
 }
 
 pub fn load_track_lrc(path: &str) -> Option<String> {
-    if let Ok(conn) = open_db() {
-        if let Ok(Some(lrc)) = conn.query_row(
+    if let Ok(conn) = open_db()
+        && let Ok(Some(lrc)) = conn.query_row(
             "SELECT lrc FROM tracks WHERE path = ?1",
             params![path],
             |r| r.get::<_, Option<String>>(0),
         ) {
             return Some(lrc);
         }
-    }
     read_sidecar_lrc(Path::new(path))
 }
 
@@ -239,9 +238,9 @@ pub fn save_state(state: &PersistedState) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(dir.join("state.json"), bytes).map_err(|e| e.to_string())?;
 
-    if let Some(folders) = &state.watched_folders {
-        if let Ok(mut conn) = open_db() {
-            if let Ok(tx) = conn.transaction() {
+    if let Some(folders) = &state.watched_folders
+        && let Ok(mut conn) = open_db()
+            && let Ok(tx) = conn.transaction() {
                 let _ = tx.execute("DELETE FROM watched_folders", []);
                 for folder in folders {
                     let _ = tx.execute(
@@ -251,8 +250,6 @@ pub fn save_state(state: &PersistedState) -> Result<(), String> {
                 }
                 let _ = tx.commit();
             }
-        }
-    }
     Ok(())
 }
 
@@ -525,13 +522,11 @@ fn extract_cover(
             "Folder.jpg",
         ] {
             let candidate = dir.join(name);
-            if candidate.is_file() {
-                if let Ok(bytes) = fs::read(&candidate) {
-                    if let Ok(decoded) = image::load_from_memory(&bytes) {
+            if candidate.is_file()
+                && let Ok(bytes) = fs::read(&candidate)
+                    && let Ok(decoded) = image::load_from_memory(&bytes) {
                         return Some(decoded);
                     }
-                }
-            }
         }
         None
     })?;
@@ -561,14 +556,13 @@ fn extract_cover(
 pub fn extract_original_cover_bytes(track_path: &str) -> Option<Vec<u8>> {
     let p = Path::new(track_path);
     let parse_options = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
-    if let Ok(probe) = Probe::open(p) {
-        if let Ok(tagged) = probe.options(parse_options).read() {
+    if let Ok(probe) = Probe::open(p)
+        && let Ok(tagged) = probe.options(parse_options).read() {
             let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
             if let Some(pic) = tag.and_then(|t| t.pictures().first()) {
                 return Some(pic.data().to_vec());
             }
         }
-    }
     if let Ok(tagged) = lofty::read_from_path(p) {
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
         if let Some(pic) = tag.and_then(|t| t.pictures().first()) {
@@ -589,11 +583,10 @@ pub fn extract_original_cover_bytes(track_path: &str) -> Option<Vec<u8>> {
             "Folder.jpg",
         ] {
             let candidate = dir.join(name);
-            if candidate.is_file() {
-                if let Ok(bytes) = fs::read(&candidate) {
+            if candidate.is_file()
+                && let Ok(bytes) = fs::read(&candidate) {
                     return Some(bytes);
                 }
-            }
         }
     }
     None
@@ -804,7 +797,7 @@ pub fn build_artists(tracks: &[ScannedTrack]) -> Vec<ArtistInfo> {
         }
     }
     let mut artists: Vec<ArtistInfo> = map.into_values().map(|(a, _)| a).collect();
-    artists.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    artists.sort_by_key(|a| a.name.to_lowercase());
     artists
 }
 

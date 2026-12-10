@@ -134,11 +134,10 @@ mod linux_mpris {
             } else {
                 "/org/mpris/MediaPlayer2/TrackList/NoTrack"
             };
-            if let Ok(op) = ObjectPath::try_from(track_path) {
-                if let Ok(val) = OwnedValue::try_from(Value::from(OwnedObjectPath::from(op))) {
+            if let Ok(op) = ObjectPath::try_from(track_path)
+                && let Ok(val) = OwnedValue::try_from(Value::from(OwnedObjectPath::from(op))) {
                     map.insert("mpris:trackid".to_string(), val);
                 }
-            }
             if !st.has_track {
                 return map;
             }
@@ -146,22 +145,20 @@ mod linux_mpris {
             if let Ok(val) = OwnedValue::try_from(Value::from(length_us)) {
                 map.insert("mpris:length".to_string(), val);
             }
-            if let Some(title) = st.title.as_deref() {
-                if let Ok(val) = OwnedValue::try_from(Value::from(title)) {
+            if let Some(title) = st.title.as_deref()
+                && let Ok(val) = OwnedValue::try_from(Value::from(title)) {
                     map.insert("xesam:title".to_string(), val);
                 }
-            }
             if let Some(artist) = st.artist.as_deref() {
                 let artists = vec![artist.to_string()];
                 if let Ok(val) = OwnedValue::try_from(Value::from(artists)) {
                     map.insert("xesam:artist".to_string(), val);
                 }
             }
-            if let Some(album) = st.album.as_deref() {
-                if let Ok(val) = OwnedValue::try_from(Value::from(album)) {
+            if let Some(album) = st.album.as_deref()
+                && let Ok(val) = OwnedValue::try_from(Value::from(album)) {
                     map.insert("xesam:album".to_string(), val);
                 }
-            }
             if let Some(art) = st.art_path.as_deref() {
                 let url = if art.starts_with("file://") {
                     art.to_string()

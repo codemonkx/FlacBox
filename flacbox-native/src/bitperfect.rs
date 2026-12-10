@@ -607,11 +607,10 @@ fn run_decoder_loop(
                     atomics.decoder_eof.store(false, Ordering::Release);
                     atomics.ended.store(false, Ordering::Release);
 
-                    let res = decoder.seek_ms(target_ms).map(|landed_ms| {
+                    let res = decoder.seek_ms(target_ms).inspect(|&landed_ms| {
                         let landed_frames = (landed_ms * format.sample_rate as u64) / 1000;
                         atomics.played_frames.store(0, Ordering::Release);
                         atomics.anchor_frames.store(landed_frames, Ordering::Release);
-                        landed_ms
                     });
                     atomics.playing.store(was_playing, Ordering::Release);
                     atomics
@@ -676,8 +675,8 @@ fn run_decoder_loop(
 
         let remaining = &scratch[offset..];
         let to_write = avail.min(remaining.len());
-        if to_write > 0 {
-            if let Ok(mut chunk) = producer.write_chunk(to_write) {
+        if to_write > 0
+            && let Ok(mut chunk) = producer.write_chunk(to_write) {
                 let (s1, s2) = chunk.as_mut_slices();
                 let n1 = s1.len();
                 if (gain - 1.0).abs() <= f32::EPSILON {
@@ -697,7 +696,6 @@ fn run_decoder_loop(
                 offset += to_write;
                 frames_written_since_anchor += (to_write / format.channels.max(1) as usize) as u64;
             }
-        }
     }
 }
 
@@ -711,11 +709,10 @@ fn pop_audio_frames(
 ) {
     if atomics.drain_ring.load(Ordering::Acquire) {
         let slots = consumer.slots();
-        if slots > 0 {
-            if let Ok(chunk) = consumer.read_chunk(slots) {
+        if slots > 0
+            && let Ok(chunk) = consumer.read_chunk(slots) {
                 chunk.commit_all();
             }
-        }
         atomics.drain_ring.store(false, Ordering::Release);
         for i in 0..out_samples {
             write_sample(i, 0.0);
@@ -732,8 +729,8 @@ fn pop_audio_frames(
 
     let avail = consumer.slots();
     let to_read = avail.min(out_samples);
-    if to_read > 0 {
-        if let Ok(chunk) = consumer.read_chunk(to_read) {
+    if to_read > 0
+        && let Ok(chunk) = consumer.read_chunk(to_read) {
             let (s1, s2) = chunk.as_slices();
             let mut idx = 0;
             for &sample in s1 {
@@ -746,7 +743,6 @@ fn pop_audio_frames(
             }
             chunk.commit_all();
         }
-    }
 
     if to_read < out_samples {
         for i in to_read..out_samples {
@@ -812,13 +808,11 @@ fn open_output_backend(
 
 fn find_cpal_device(device_name: Option<&str>) -> Result<cpal::Device, String> {
     let host = cpal::default_host();
-    if let Some(name) = device_name {
-        if let Ok(mut devs) = host.output_devices() {
-            if let Some(dev) = devs.find(|d| d.name().ok().as_deref() == Some(name)) {
+    if let Some(name) = device_name
+        && let Ok(mut devs) = host.output_devices()
+            && let Some(dev) = devs.find(|d| d.name().ok().as_deref() == Some(name)) {
                 return Ok(dev);
             }
-        }
-    }
     host.default_output_device()
         .ok_or_else(|| "no audio output device available".to_string())
 }
@@ -1266,12 +1260,11 @@ pub fn list_output_devices() -> Vec<String> {
     #[cfg(target_os = "linux")]
     if let Ok(hints) = alsa::device_name::HintIter::new_str(None, "pcm") {
         for hint in hints {
-            if let Some(name) = hint.name {
-                if (name.starts_with("hw:") || name.starts_with("plughw:")) && !names.contains(&name)
+            if let Some(name) = hint.name
+                && (name.starts_with("hw:") || name.starts_with("plughw:")) && !names.contains(&name)
                 {
                     names.push(name);
                 }
-            }
         }
     }
     names

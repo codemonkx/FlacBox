@@ -25,6 +25,7 @@ notify = "7"
 rustybuzz = "0.18"
 ttf-parser = "0.24"
 ab_glyph = "0.2"
+mimalloc = { version = "0.1", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.9"

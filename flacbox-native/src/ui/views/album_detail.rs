@@ -12,6 +12,7 @@ use crate::ui::theme;
 
 use super::{render_track_row, ViewAction};
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_album_detail(
     ui: &mut egui::Ui,
     ctx: &egui::Context,

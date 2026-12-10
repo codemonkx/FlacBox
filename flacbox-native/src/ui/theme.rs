@@ -113,11 +113,10 @@ pub fn apply_figcraft_theme(ctx: &egui::Context) {
 #[cfg(not(windows))]
 fn try_load_font(paths: &[&str]) -> Option<Vec<u8>> {
     for path in paths {
-        if Path::new(path).exists() {
-            if let Ok(bytes) = std::fs::read(path) {
+        if Path::new(path).exists()
+            && let Ok(bytes) = std::fs::read(path) {
                 return Some(bytes);
             }
-        }
     }
     None
 }
@@ -167,18 +166,16 @@ fn try_load_system_sf_font(filenames: &[&str]) -> Option<Vec<u8>> {
         }
         for name in filenames {
             let direct = dir.join(name);
-            if direct.exists() {
-                if let Ok(bytes) = std::fs::read(&direct) {
+            if direct.exists()
+                && let Ok(bytes) = std::fs::read(&direct) {
                     return Some(bytes);
                 }
-            }
             for sub in ["OTF", "TTF", "sf-pro", "SF-Pro", "apple", "SanFrancisco"] {
                 let candidate = dir.join(sub).join(name);
-                if candidate.exists() {
-                    if let Ok(bytes) = std::fs::read(&candidate) {
+                if candidate.exists()
+                    && let Ok(bytes) = std::fs::read(&candidate) {
                         return Some(bytes);
                     }
-                }
             }
         }
     }

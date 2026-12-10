@@ -156,8 +156,8 @@ pub fn render_up_next_popover(
                                 );
                             } else {
                                 for (idx, path) in queue.iter().enumerate() {
-                                    if let Some(track) = tracks.iter().find(|t| &t.path == path) {
-                                        if let Some(a) = queue_row(
+                                    if let Some(track) = tracks.iter().find(|t| &t.path == path)
+                                        && let Some(a) = queue_row(
                                             ui,
                                             ctx,
                                             track,
@@ -167,7 +167,6 @@ pub fn render_up_next_popover(
                                         ) {
                                             action = Some(a);
                                         }
-                                    }
                                 }
                             }
 
@@ -181,13 +180,12 @@ pub fn render_up_next_popover(
                                 );
                                 ui.add_space(6.0);
                                 for path in history.iter().take(12) {
-                                    if let Some(track) = tracks.iter().find(|t| &t.path == path) {
-                                        if history_row(ui, ctx, track, covers) {
+                                    if let Some(track) = tracks.iter().find(|t| &t.path == path)
+                                        && history_row(ui, ctx, track, covers) {
                                             action = Some(UpNextAction::PlayHistoryPath(
                                                 track.path.clone(),
                                             ));
                                         }
-                                    }
                                 }
                             }
                         });
@@ -375,12 +373,11 @@ fn draw_thumb(
     covers: &mut CoverTextureCache,
 ) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
-    if let Some(cf) = track.cover_file.as_deref() {
-        if let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
+    if let Some(cf) = track.cover_file.as_deref()
+        && let Some(tex) = covers.get_or_request(ctx, cf, CoverSize::Grid280) {
             paint_rounded_image(ui.painter(), rect, tex, 6.0, theme::INK);
             return;
         }
-    }
     paint_art_variant(ui.painter(), rect, ArtVariant::from_str(&track.art), 6.0);
 }
 

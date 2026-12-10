@@ -27,17 +27,15 @@ pub mod lyrics {
             if trimmed.is_empty() {
                 continue;
             }
-            if let Some(rest) = trimmed.strip_prefix('[') {
-                if let Some((tag, text)) = rest.split_once(']') {
-                    if let Some(ms) = parse_lrc_ms(tag) {
+            if let Some(rest) = trimmed.strip_prefix('[')
+                && let Some((tag, text)) = rest.split_once(']')
+                    && let Some(ms) = parse_lrc_ms(tag) {
                         let clean = text.trim();
                         if !clean.is_empty() {
                             parsed.push((Some(ms), clean.to_string()));
                         }
                         continue;
                     }
-                }
-            }
             parsed.push((None, trimmed.to_string()));
         }
 

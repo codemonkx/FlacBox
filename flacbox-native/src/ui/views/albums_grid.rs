@@ -11,6 +11,7 @@ use super::{
     ViewAction,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_recently_added(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -115,6 +116,7 @@ pub fn render_recently_added(
     action
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_albums_view(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -247,6 +249,7 @@ fn render_album_grid_slice(
     action
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_album_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -384,11 +387,10 @@ fn render_album_card(
     }
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        if let Some(pos) = resp.interact_pointer_pos() {
-            if resp.clicked() && pos.distance(play_center) <= 20.0 {
+        if let Some(pos) = resp.interact_pointer_pos()
+            && resp.clicked() && pos.distance(play_center) <= 20.0 {
                 play_clicked = true;
             }
-        }
     }
 
     let display_title = clean_album_display_title(&album.title);

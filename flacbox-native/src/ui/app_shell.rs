@@ -2171,8 +2171,24 @@ impl eframe::App for FlacBoxApp {
             }
         }
 
+        let scroll_or_drag_active = ctx.input(|i| {
+            i.smooth_scroll_delta.length_sq() > 0.01
+                || i.raw_scroll_delta.length_sq() > 0.01
+                || i.pointer.any_down()
+        }) || ctx.dragged_id().is_some();
+        let toast_active = self
+            .sync_toast
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() < 3.5);
+        let vol_hud_active = self
+            .last_volume_scroll_time
+            .is_some_and(|t| t.elapsed().as_secs_f32() < 1.5);
         let album_target = if self.album_detail_open { 1.0 } else { 0.0 };
-        if (self.album_detail_t - album_target).abs() > 0.001 {
+        if (self.album_detail_t - album_target).abs() > 0.001
+            || scroll_or_drag_active
+            || toast_active
+            || vol_hud_active
+        {
             ctx.request_repaint();
         }
     }

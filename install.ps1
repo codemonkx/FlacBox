@@ -69,3 +69,4 @@ $Shortcut.Save()
 
 Write-Host "Installed FlacBox to $InstallExe" -ForegroundColor Green
 Write-Host "Created Start Menu shortcut at $ShortcutPath" -ForegroundColor Green
+

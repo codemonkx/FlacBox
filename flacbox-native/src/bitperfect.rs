@@ -974,12 +974,10 @@ fn open_wasapi_exclusive_stream(
     mut consumer: rtrb::Consumer<f32>,
     atomics: Arc<SharedAtomics>,
 ) -> Result<ActiveOutput, String> {
-    use wasapi::{DeviceEnumerator, Direction, SampleType, ShareMode, StreamMode, WaveFormat};
+    use wasapi::{Direction, SampleType, ShareMode, WaveFormat};
 
     wasapi::initialize_mta().ok();
-    let enumerator = DeviceEnumerator::new().map_err(|e| format!("WASAPI enumerator failed: {e}"))?;
-    let device = enumerator
-        .get_default_device(&Direction::Render)
+    let device = wasapi::get_default_device(&Direction::Render)
         .map_err(|e| format!("WASAPI default device failed: {e}"))?;
 
     let mut audio_client = device
@@ -995,20 +993,22 @@ fn open_wasapi_exclusive_stream(
         None,
     );
 
-    let (supported, _) = audio_client
-        .is_format_supported_exclusive_with_fallback(&desired)
+    let supported = audio_client
+        .is_supported_exclusive_with_quirks(&desired)
         .map_err(|e| format!("WASAPI format negotiation failed: {e}"))?;
 
     let (def_period, min_period) = audio_client
-        .get_device_period()
-        .map_err(|e| format!("WASAPI get_device_period failed: {e}"))?;
+        .get_periods()
+        .map_err(|e| format!("WASAPI get_periods failed: {e}"))?;
     let period = min_period.max(def_period);
 
     audio_client
         .initialize_client(
             &supported,
+            period,
             &Direction::Render,
-            &StreamMode::EventsExclusive { period_hns: period },
+            &ShareMode::Exclusive,
+            false,
         )
         .map_err(|e| format!("WASAPI exclusive initialize_client failed: {e}"))?;
 
@@ -1019,7 +1019,7 @@ fn open_wasapi_exclusive_stream(
         .get_audiorenderclient()
         .map_err(|e| format!("WASAPI render client failed: {e}"))?;
     let buffer_frames = audio_client
-        .get_buffer_size()
+        .get_bufferframecount()
         .map_err(|e| format!("WASAPI buffer size failed: {e}"))? as usize;
 
     audio_client

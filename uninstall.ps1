@@ -58,3 +58,4 @@ if ($Purge) {
 }
 
 Write-Host "Uninstalled FlacBox. Your music files remain completely untouched." -ForegroundColor Cyan
+

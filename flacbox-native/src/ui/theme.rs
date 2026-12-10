@@ -5,10 +5,15 @@ use std::sync::{Arc, OnceLock};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 
 static TAMIL_FONT_BYTES: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+static DEVANAGARI_FONT_BYTES: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
 const PRIMARY_SANS_BYTES: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
 
 pub fn tamil_font_bytes() -> Option<Arc<Vec<u8>>> {
     TAMIL_FONT_BYTES.get().cloned()
+}
+
+pub fn devanagari_font_bytes() -> Option<Arc<Vec<u8>>> {
+    DEVANAGARI_FONT_BYTES.get().cloned()
 }
 
 pub fn primary_sans_bytes() -> &'static [u8] {
@@ -238,20 +243,33 @@ fn configure_fonts(ctx: &egui::Context) {
     let mut fallbacks: Vec<String> = Vec::new();
     #[cfg(not(windows))]
     {
-        let fallback_candidates: &[(&str, &[&str])] = &[(
-            "noto_tamil",
-            &[
-                "/usr/share/fonts/noto/NotoSansTamil-Bold.ttf",
-                "/usr/share/fonts/noto/NotoSansTamil-Regular.ttf",
-                "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
-                "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
-            ],
-        )];
+        let fallback_candidates: &[(&str, &[&str])] = &[
+            (
+                "noto_tamil",
+                &[
+                    "/usr/share/fonts/noto/NotoSansTamil-Bold.ttf",
+                    "/usr/share/fonts/noto/NotoSansTamil-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
+                ],
+            ),
+            (
+                "noto_devanagari",
+                &[
+                    "/usr/share/fonts/noto/NotoSansDevanagari-Bold.ttf",
+                    "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+                ],
+            ),
+        ];
 
         for (name, paths) in fallback_candidates {
             if let Some(bytes) = try_load_font(paths) {
                 if *name == "noto_tamil" {
                     let _ = TAMIL_FONT_BYTES.set(Arc::new(bytes.clone()));
+                } else if *name == "noto_devanagari" {
+                    let _ = DEVANAGARI_FONT_BYTES.set(Arc::new(bytes.clone()));
                 }
                 fonts
                     .font_data
@@ -269,7 +287,9 @@ fn configure_fonts(ctx: &egui::Context) {
         for (name, files) in win_fallbacks {
             if let Some(bytes) = try_load_windows_font(files) {
                 if *name == "win_tamil" {
-                    let _ = TAMIL_FONT_BYTES.set(Arc::new(bytes.clone()));
+                    let shared = Arc::new(bytes.clone());
+                    let _ = TAMIL_FONT_BYTES.set(Arc::clone(&shared));
+                    let _ = DEVANAGARI_FONT_BYTES.set(shared);
                 }
                 fonts
                     .font_data

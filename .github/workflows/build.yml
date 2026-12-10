@@ -1,0 +1,93 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: flacbox-native
+
+      - name: Build release binary (x86_64-pc-windows-msvc)
+        run: cargo build --release --manifest-path flacbox-native/Cargo.toml
+
+      - name: Package FlacBox-Windows-x64.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          Copy-Item flacbox-native/target/release/flacbox-native.exe dist-win/flacbox.exe
+          Copy-Item install.ps1 dist-win/
+          Copy-Item uninstall.ps1 dist-win/
+          Copy-Item README.md dist-win/
+          Compress-Archive -Path dist-win/* -DestinationPath FlacBox-Windows-x64.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlacBox-Windows-x64
+          path: FlacBox-Windows-x64.zip
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: FlacBox-Windows-x64.zip
+
+  linux-gnu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio & D-Bus dev headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libdbus-1-dev pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: flacbox-native
+
+      - name: Build release binary (x86_64-unknown-linux-gnu)
+        run: cargo build --release --manifest-path flacbox-native/Cargo.toml
+
+      - name: Package FlacBox-Linux-x64.tar.gz
+        run: |
+          mkdir -p dist-linux
+          cp flacbox-native/target/release/flacbox-native dist-linux/flacbox
+          cp install.sh uninstall.sh README.md dist-linux/
+          tar -czf FlacBox-Linux-x64.tar.gz -C dist-linux .
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlacBox-Linux-x64
+          path: FlacBox-Linux-x64.tar.gz
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: FlacBox-Linux-x64.tar.gz

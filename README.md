@@ -57,10 +57,28 @@ chmod +x install.sh && ./install.sh
 
 `install.sh` verifies all required toolchain and system headers up front, builds the stripped release binary, installs it to `~/.local/bin/flacbox` (or `/usr/local/bin/flacbox` if writable), and registers the desktop launcher entry and icon.
 
+### Windows Installation
+
+FlacBox supports **WASAPI Exclusive** bit-perfect output and **Windows SMTC** hardware media keys / volume flyout integration.
+
+From a release archive (or cloned repository with Rust + Visual Studio C++ Build Tools installed):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+This installs `flacbox.exe` to `%LOCALAPPDATA%\Programs\FlacBox\flacbox.exe`, adds it to your user `PATH`, and creates a Start Menu shortcut.
+
 ### Uninstall
 
 ```bash
+# Linux
 chmod +x uninstall.sh && ./uninstall.sh
 ```
 
-Pass `--purge` to also remove cached library index, artwork cache, and session state (`~/.config/flacbox`, `~/.cache/flacbox`). Your music files are never touched.
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
+```
+
+Pass `--purge` (Linux) or `-Purge` (Windows) to also remove cached library index, artwork cache, and session state. Your music files are never touched.

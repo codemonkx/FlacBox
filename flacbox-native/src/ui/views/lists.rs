@@ -56,43 +56,57 @@ pub fn render_songs_view(
             let gap = 22.0;
             let cols = ((avail_w + gap) / (195.0 + gap)).floor().clamp(2.0, 8.0) as usize;
             let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
-            let row_h = card_w + 42.0 + gap;
-            let num_rows = tracks.len().div_ceil(cols);
+            let card_h = card_w + 42.0;
+            let row_h = card_h + gap;
+            let total_rows = tracks.len().div_ceil(cols);
 
             let scroll_out = egui::ScrollArea::vertical()
                 .id_salt("songs_grid_scroll")
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .vertical_scroll_offset(*scroll_y)
                 .auto_shrink([false, false])
-                .show_rows(ui, row_h, num_rows + 1, |ui, row_range| {
-                    for row_idx in row_range {
-                        if row_idx >= num_rows {
-                            ui.add_space(76.0);
-                            continue;
+                .show_viewport(ui, |ui, viewport| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if total_rows > 0 {
+                        let first_row = ((viewport.min.y / row_h).floor().max(0.0) as usize)
+                            .min(total_rows);
+                        let last_row =
+                            ((viewport.max.y / row_h).ceil().max(0.0) as usize + 1).min(total_rows);
+                        if first_row > 0 {
+                            ui.add_space(first_row as f32 * row_h);
                         }
-                        let start = row_idx * cols;
-                        let end = (start + cols).min(tracks.len());
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            for (offset, track) in tracks[start..end].iter().enumerate() {
-                                let idx = start + offset;
-                                let is_active = current_path == Some(track.path.as_str());
-                                if let Some(a) = render_song_card(
-                                    ui,
-                                    ctx,
-                                    track,
-                                    idx,
-                                    card_w,
-                                    is_active,
-                                    is_playing,
-                                    covers,
-                                ) {
-                                    action = Some(a);
+                        for row_idx in first_row..last_row {
+                            let start = row_idx * cols;
+                            let end = (start + cols).min(tracks.len());
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for (offset, track) in tracks[start..end].iter().enumerate() {
+                                    let idx = start + offset;
+                                    let is_active = current_path == Some(track.path.as_str());
+                                    if let Some(a) = render_song_card(
+                                        ui,
+                                        ctx,
+                                        track,
+                                        idx,
+                                        card_w,
+                                        is_active,
+                                        is_playing,
+                                        covers,
+                                    ) {
+                                        action = Some(a);
+                                    }
                                 }
+                            });
+                            if row_idx + 1 < total_rows {
+                                ui.add_space(gap);
                             }
-                        });
-                        ui.add_space(gap);
+                        }
+                        let trailing_rows = total_rows.saturating_sub(last_row);
+                        if trailing_rows > 0 {
+                            ui.add_space(trailing_rows as f32 * row_h - gap);
+                        }
                     }
+                    ui.add_space(96.0);
                 });
             *scroll_y = scroll_out.state.offset.y;
         });

@@ -5,9 +5,14 @@ use std::sync::{Arc, OnceLock};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 
 static TAMIL_FONT_BYTES: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+const PRIMARY_SANS_BYTES: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
 
 pub fn tamil_font_bytes() -> Option<Arc<Vec<u8>>> {
     TAMIL_FONT_BYTES.get().cloned()
+}
+
+pub fn primary_sans_bytes() -> &'static [u8] {
+    PRIMARY_SANS_BYTES
 }
 
 // Surfaces (from design/FlacBox.figcraft frames 449-3110 & src/index.css)
@@ -181,7 +186,7 @@ fn configure_fonts(ctx: &egui::Context) {
     // Bundled BitChord-PC fonts (Inter + SF Pro Display)
     let bundled: &[(&str, &[u8])] = &[
         ("inter-regular", include_bytes!("../../assets/fonts/Inter-Regular.ttf")),
-        ("inter-semibold", include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")),
+        ("inter-semibold", PRIMARY_SANS_BYTES),
         ("inter-bold", include_bytes!("../../assets/fonts/Inter-ExtraBold.ttf")),
         ("sfpro-regular", include_bytes!("../../assets/fonts/SFProDisplay-Regular.otf")),
         ("sfpro-semibold", include_bytes!("../../assets/fonts/SFProDisplay-SemiBold.otf")),

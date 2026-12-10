@@ -56,7 +56,7 @@ pub enum CoverSize {
 impl CoverSize {
     pub fn max_dim(self) -> u32 {
         match self {
-            Self::Grid280 => 280,
+            Self::Grid280 => 320,
             Self::Full720 => 720,
         }
     }
@@ -86,6 +86,7 @@ pub struct CoverTextureCache {
     textures: HashMap<CacheKey, TextureHandle>,
     palettes: HashMap<String, (Color32, Color32)>,
     lru: VecDeque<CacheKey>,
+    full_lru: VecDeque<CacheKey>,
     in_flight: HashSet<CacheKey>,
     failed: HashSet<CacheKey>,
     job_tx: mpsc::Sender<DecodeJob>,
@@ -132,10 +133,11 @@ impl CoverTextureCache {
 
         Self {
             epoch: 0,
-            max_entries: max_entries.max(32),
+            max_entries: max_entries.clamp(32, 120),
             textures: HashMap::new(),
             palettes: HashMap::new(),
             lru: VecDeque::new(),
+            full_lru: VecDeque::new(),
             in_flight: HashSet::new(),
             failed: HashSet::new(),
             job_tx,
@@ -148,6 +150,7 @@ impl CoverTextureCache {
         self.textures.clear();
         self.palettes.clear();
         self.lru.clear();
+        self.full_lru.clear();
         self.in_flight.clear();
         self.failed.clear();
     }
@@ -262,10 +265,15 @@ impl CoverTextureCache {
     }
 
     fn touch_lru(&mut self, key: &CacheKey) {
-        if let Some(pos) = self.lru.iter().position(|k| k == key) {
-            self.lru.remove(pos);
+        let queue = if key.size == CoverSize::Full720 {
+            &mut self.full_lru
+        } else {
+            &mut self.lru
+        };
+        if let Some(pos) = queue.iter().position(|k| k == key) {
+            queue.remove(pos);
         }
-        self.lru.push_back(key.clone());
+        queue.push_back(key.clone());
     }
 
     fn insert_lru(&mut self, key: CacheKey, handle: TextureHandle) {
@@ -274,7 +282,19 @@ impl CoverTextureCache {
             self.touch_lru(&key);
             return;
         }
-        while self.textures.len() >= self.max_entries {
+        if key.size == CoverSize::Full720 {
+            while self.full_lru.len() >= 2 {
+                if let Some(oldest) = self.full_lru.pop_front() {
+                    self.textures.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            self.full_lru.push_back(key.clone());
+            self.textures.insert(key, handle);
+            return;
+        }
+        while self.lru.len() >= self.max_entries {
             if let Some(oldest) = self.lru.pop_front() {
                 self.textures.remove(&oldest);
             } else {
@@ -320,11 +340,16 @@ fn decode_cover_file(path: &str, size: CoverSize) -> Option<ColorImage> {
     ))
 }
 
-/// Decode the original, unresized embedded or folder cover artwork directly from a track path.
+/// Decode embedded or folder cover artwork, capped at 1024px to keep RAM lean while staying sharp.
 pub fn decode_original_cover_image(track_path: &str) -> Option<ColorImage> {
     let bytes = crate::library_store::extract_original_cover_bytes(track_path)?;
     let img = image::load_from_memory(&bytes).ok()?;
-    let rgba = img.to_rgba8();
+    let resized = if img.width() > 1024 || img.height() > 1024 {
+        img.resize(1024, 1024, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let rgba = resized.to_rgba8();
     let (w, h) = rgba.dimensions();
     Some(ColorImage::from_rgba_unmultiplied(
         [w as usize, h as usize],

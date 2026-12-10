@@ -298,7 +298,7 @@ impl FlacBoxApp {
         Self {
             audio,
             media: DesktopMedia::new(cc.egui_ctx.clone(), hwnd),
-            covers: CoverTextureCache::new(512),
+            covers: CoverTextureCache::new(120),
             active_cover_path: None,
             active_cover_texture: None,
             tracks: Vec::new(),
@@ -790,6 +790,7 @@ impl FlacBoxApp {
         }
         self.active_cover_path = self.current_path.clone();
         self.active_cover_texture = None;
+        self.lyrics_state.on_track_changed();
         let Some(path) = self.current_path.clone() else {
             return;
         };

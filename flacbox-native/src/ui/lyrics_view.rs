@@ -92,6 +92,10 @@ impl LyricsViewState {
     pub fn set_skip_direction(&mut self, dir: i8) {
         self.pending_skip_dir = if dir < 0 { -1 } else { 1 };
     }
+
+    pub fn on_track_changed(&mut self) {
+        self.teleprompter.release_textures();
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1438,6 +1442,7 @@ impl TeleprompterState {
         if self.layout_key == key && self.lines.len() == lyrics.lines.len() {
             return;
         }
+        self.release_textures();
 
         let font = lyric_theme::lyric_font_for("sfpro", Weight::Bold, LYRIC_FONT_SIZE, "");
 

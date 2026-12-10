@@ -974,66 +974,90 @@ fn open_wasapi_exclusive_stream(
     mut consumer: rtrb::Consumer<f32>,
     atomics: Arc<SharedAtomics>,
 ) -> Result<ActiveOutput, String> {
-    use wasapi::{Direction, SampleType, ShareMode, WaveFormat};
-
-    wasapi::initialize_mta().ok();
-    let device = wasapi::get_default_device(&Direction::Render)
-        .map_err(|e| format!("WASAPI default device failed: {e}"))?;
-
-    let mut audio_client = device
-        .get_iaudioclient()
-        .map_err(|e| format!("WASAPI get_iaudioclient failed: {e}"))?;
-
-    let desired = WaveFormat::new(
-        32,
-        32,
-        &SampleType::Float,
-        format.sample_rate as usize,
-        format.channels as usize,
-        None,
-    );
-
-    let supported = audio_client
-        .is_supported_exclusive_with_quirks(&desired)
-        .map_err(|e| format!("WASAPI format negotiation failed: {e}"))?;
-
-    let (def_period, min_period) = audio_client
-        .get_periods()
-        .map_err(|e| format!("WASAPI get_periods failed: {e}"))?;
-    let period = min_period.max(def_period);
-
-    audio_client
-        .initialize_client(
-            &supported,
-            period,
-            &Direction::Render,
-            &ShareMode::Exclusive,
-            false,
-        )
-        .map_err(|e| format!("WASAPI exclusive initialize_client failed: {e}"))?;
-
-    let event_handle = audio_client
-        .set_get_eventhandle()
-        .map_err(|e| format!("WASAPI event handle failed: {e}"))?;
-    let render_client = audio_client
-        .get_audiorenderclient()
-        .map_err(|e| format!("WASAPI render client failed: {e}"))?;
-    let buffer_frames = audio_client
-        .get_bufferframecount()
-        .map_err(|e| format!("WASAPI buffer size failed: {e}"))? as usize;
-
-    audio_client
-        .start_stream()
-        .map_err(|e| format!("WASAPI start_stream failed: {e}"))?;
-
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&stop);
-    let channels = format.channels.max(1) as usize;
-    let bytes_per_frame = supported.get_blockalign() as usize;
+    let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
 
     let join = thread::Builder::new()
         .name("flacbox-wasapi-exclusive".to_string())
         .spawn(move || {
+            use wasapi::{Direction, SampleType, ShareMode, WaveFormat};
+
+            wasapi::initialize_mta().ok();
+            let setup = (|| -> Result<_, String> {
+                let device = wasapi::get_default_device(&Direction::Render)
+                    .map_err(|e| format!("WASAPI default device failed: {e}"))?;
+
+                let mut audio_client = device
+                    .get_iaudioclient()
+                    .map_err(|e| format!("WASAPI get_iaudioclient failed: {e}"))?;
+
+                let desired = WaveFormat::new(
+                    32,
+                    32,
+                    &SampleType::Float,
+                    format.sample_rate as usize,
+                    format.channels as usize,
+                    None,
+                );
+
+                let supported = audio_client
+                    .is_supported_exclusive_with_quirks(&desired)
+                    .map_err(|e| format!("WASAPI format negotiation failed: {e}"))?;
+
+                let (def_period, min_period) = audio_client
+                    .get_periods()
+                    .map_err(|e| format!("WASAPI get_periods failed: {e}"))?;
+                let period = min_period.max(def_period);
+
+                audio_client
+                    .initialize_client(
+                        &supported,
+                        period,
+                        &Direction::Render,
+                        &ShareMode::Exclusive,
+                        false,
+                    )
+                    .map_err(|e| format!("WASAPI exclusive initialize_client failed: {e}"))?;
+
+                let event_handle = audio_client
+                    .set_get_eventhandle()
+                    .map_err(|e| format!("WASAPI event handle failed: {e}"))?;
+                let render_client = audio_client
+                    .get_audiorenderclient()
+                    .map_err(|e| format!("WASAPI render client failed: {e}"))?;
+                let buffer_frames = audio_client
+                    .get_bufferframecount()
+                    .map_err(|e| format!("WASAPI buffer size failed: {e}"))?
+                    as usize;
+
+                audio_client
+                    .start_stream()
+                    .map_err(|e| format!("WASAPI start_stream failed: {e}"))?;
+
+                let bytes_per_frame = supported.get_blockalign() as usize;
+                Ok((
+                    audio_client,
+                    event_handle,
+                    render_client,
+                    buffer_frames,
+                    bytes_per_frame,
+                ))
+            })();
+
+            let (audio_client, event_handle, render_client, buffer_frames, bytes_per_frame) =
+                match setup {
+                    Ok(v) => {
+                        let _ = init_tx.send(Ok(()));
+                        v
+                    }
+                    Err(err) => {
+                        let _ = init_tx.send(Err(err));
+                        return;
+                    }
+                };
+
+            let channels = format.channels.max(1) as usize;
             let mut f32_buf = vec![0.0f32; buffer_frames * channels];
             let mut raw_buf = vec![0u8; buffer_frames * bytes_per_frame];
 
@@ -1067,10 +1091,20 @@ fn open_wasapi_exclusive_stream(
         })
         .map_err(|e| format!("failed to spawn WASAPI exclusive thread: {e}"))?;
 
-    Ok(ActiveOutput::Wasapi {
-        stop,
-        join: Some(join),
-    })
+    match init_rx.recv() {
+        Ok(Ok(())) => Ok(ActiveOutput::Wasapi {
+            stop,
+            join: Some(join),
+        }),
+        Ok(Err(e)) => {
+            let _ = join.join();
+            Err(e)
+        }
+        Err(_) => {
+            let _ = join.join();
+            Err("WASAPI exclusive thread exited during init".to_string())
+        }
+    }
 }
 
 pub fn list_output_devices() -> Vec<String> {

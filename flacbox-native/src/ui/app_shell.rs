@@ -158,7 +158,80 @@ impl FlacBoxApp {
         Self::new_inner(cc, audio, ipc_rx, initial_files)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        audio: AudioEngine,
+        ipc_pipe: Option<String>,
+        initial_files: Vec<String>,
+    ) -> Self {
+        let (ipc_tx, ipc_rx) = mpsc::channel();
+        if let Some(pipe_name) = ipc_pipe {
+            let ipc_ctx = cc.egui_ctx.clone();
+            thread::Builder::new()
+                .name("flacbox-ipc".to_string())
+                .spawn(move || {
+                    use std::os::windows::ffi::OsStrExt;
+                    use std::os::windows::io::FromRawHandle;
+                    use windows_sys::Win32::Foundation::{GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
+                    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+                    use windows_sys::Win32::System::Pipes::{
+                        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe,
+                        PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+                    };
+
+                    let wide: Vec<u16> = std::ffi::OsStr::new(&pipe_name)
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    loop {
+                        let handle = unsafe {
+                            CreateNamedPipeW(
+                                wide.as_ptr(),
+                                PIPE_ACCESS_INBOUND,
+                                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                                PIPE_UNLIMITED_INSTANCES,
+                                4096,
+                                4096,
+                                0,
+                                std::ptr::null(),
+                            )
+                        };
+                        if handle == INVALID_HANDLE_VALUE {
+                            break;
+                        }
+                        let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
+                        if connected == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
+                            unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+                            continue;
+                        }
+                        // Wrap in File to read lines; DisconnectNamedPipe before File drops & closes handle.
+                        let file = unsafe { std::fs::File::from_raw_handle(handle as _) };
+                        let reader = BufReader::new(&file);
+                        for line in reader.lines().map_while(Result::ok) {
+                            let trimmed = line.trim();
+                            if trimmed == "RAISE" {
+                                let _ = ipc_tx.send(IpcCmd::Raise);
+                                ipc_ctx.request_repaint();
+                            } else if let Some(path) = trimmed.strip_prefix("OPEN:") {
+                                if !path.is_empty() {
+                                    let _ = ipc_tx.send(IpcCmd::OpenFile(path.to_string()));
+                                    ipc_ctx.request_repaint();
+                                }
+                            }
+                        }
+                        unsafe {
+                            DisconnectNamedPipe(handle);
+                        }
+                        drop(file);
+                    }
+                })
+                .ok();
+        }
+        Self::new_inner(cc, audio, ipc_rx, initial_files)
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         audio: AudioEngine,
@@ -208,9 +281,22 @@ impl FlacBoxApp {
             })
             .ok();
 
+        #[cfg(windows)]
+        let hwnd = {
+            use raw_window_handle::HasWindowHandle;
+            cc.window_handle().ok().and_then(|wh| match wh.as_raw() {
+                raw_window_handle::RawWindowHandle::Win32(h) => {
+                    Some(h.hwnd.get() as *mut std::ffi::c_void)
+                }
+                _ => None,
+            })
+        };
+        #[cfg(not(windows))]
+        let hwnd: Option<*mut std::ffi::c_void> = None;
+
         Self {
             audio,
-            media: DesktopMedia::new(cc.egui_ctx.clone()),
+            media: DesktopMedia::new(cc.egui_ctx.clone(), hwnd),
             covers: CoverTextureCache::new(512),
             active_cover_path: None,
             active_cover_texture: None,

@@ -353,7 +353,7 @@ mod linux_mpris {
     }
 
     impl DesktopMedia {
-        pub fn new(ctx: egui::Context) -> Self {
+        pub fn new(ctx: egui::Context, _hwnd: Option<*mut std::ffi::c_void>) -> Self {
             let (cmd_tx, rx) = mpsc::channel();
             let (notify_tx, notify_rx) = mpsc::channel::<NotifyEvent>();
             let state = Arc::new(Mutex::new(MediaState {
@@ -483,9 +483,12 @@ mod linux_mpris {
 
 #[cfg(not(target_os = "linux"))]
 mod fallback_media {
-    use std::sync::mpsc;
+    use std::{sync::mpsc, time::Duration};
 
-    use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
+    use souvlaki::{
+        MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition,
+        PlatformConfig, SeekDirection,
+    };
 
     use super::{MediaCmd, MediaState};
 
@@ -496,12 +499,12 @@ mod fallback_media {
     }
 
     impl DesktopMedia {
-        pub fn new(_ctx: egui::Context) -> Self {
+        pub fn new(ctx: egui::Context, hwnd: Option<*mut std::ffi::c_void>) -> Self {
             let (tx, rx) = mpsc::channel();
             let config = PlatformConfig {
                 dbus_name: "com.flacbox.player",
                 display_name: "FlacBox",
-                hwnd: None,
+                hwnd,
             };
             let mut controls = MediaControls::new(config).ok();
             if let Some(ctrl) = controls.as_mut() {
@@ -513,10 +516,26 @@ mod fallback_media {
                         MediaControlEvent::Next => Some(MediaCmd::Next),
                         MediaControlEvent::Previous => Some(MediaCmd::Prev),
                         MediaControlEvent::Stop => Some(MediaCmd::Stop),
+                        MediaControlEvent::Raise => Some(MediaCmd::Raise),
+                        MediaControlEvent::OpenUri(uri) => {
+                            let path = uri.strip_prefix("file://").unwrap_or(&uri);
+                            Some(MediaCmd::OpenPath(path.to_string()))
+                        }
+                        MediaControlEvent::SetPosition(MediaPosition(pos)) => {
+                            Some(MediaCmd::SetPositionUs(pos.as_micros() as u64))
+                        }
+                        MediaControlEvent::SeekBy(dir, dur) => {
+                            let us = dur.as_micros() as i64;
+                            Some(MediaCmd::SeekOffsetUs(match dir {
+                                SeekDirection::Forward => us,
+                                SeekDirection::Backward => -us,
+                            }))
+                        }
                         _ => None,
                     };
                     if let Some(cmd) = cmd {
                         let _ = tx.send(cmd);
+                        ctx.request_repaint();
                     }
                 });
             }
@@ -538,7 +557,16 @@ mod fallback_media {
         pub fn notify_seeked(&self, _position_ms: u64) {}
 
         pub fn update(&mut self, next: MediaState) {
-            if next == self.last_sent {
+            let meta_changed = next.title != self.last_sent.title
+                || next.artist != self.last_sent.artist
+                || next.album != self.last_sent.album
+                || next.duration_ms != self.last_sent.duration_ms
+                || next.art_path != self.last_sent.art_path
+                || next.has_track != self.last_sent.has_track;
+            let state_changed =
+                next.playing != self.last_sent.playing || next.has_track != self.last_sent.has_track;
+            let pos_jumped = next.position_ms.abs_diff(self.last_sent.position_ms) >= 1_000;
+            if !meta_changed && !state_changed && !pos_jumped {
                 return;
             }
             self.last_sent = next.clone();
@@ -546,16 +574,28 @@ mod fallback_media {
                 return;
             };
             if let Some(t) = next.title.as_deref() {
-                let _ = ctrl.set_metadata(MediaMetadata {
-                    title: Some(t),
-                    artist: next.artist.as_deref(),
-                    album: next.album.as_deref(),
-                    ..Default::default()
+                let cover_url = next.art_path.as_deref().map(|art| {
+                    if art.starts_with("file://") {
+                        art.to_string()
+                    } else {
+                        format!("file:///{}", art.replace('\\', "/").trim_start_matches('/'))
+                    }
                 });
+                if meta_changed {
+                    let _ = ctrl.set_metadata(MediaMetadata {
+                        title: Some(t),
+                        artist: next.artist.as_deref(),
+                        album: next.album.as_deref(),
+                        cover_url: cover_url.as_deref(),
+                        duration: (next.duration_ms > 0)
+                            .then(|| Duration::from_millis(next.duration_ms)),
+                    });
+                }
+                let progress = Some(MediaPosition(Duration::from_millis(next.position_ms)));
                 let _ = ctrl.set_playback(if next.playing {
-                    MediaPlayback::Playing { progress: None }
+                    MediaPlayback::Playing { progress }
                 } else {
-                    MediaPlayback::Paused { progress: None }
+                    MediaPlayback::Paused { progress }
                 });
             } else {
                 let _ = ctrl.set_playback(MediaPlayback::Stopped);

@@ -93,11 +93,43 @@ pub fn apply_figcraft_theme(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
+#[cfg(not(windows))]
 fn try_load_font(paths: &[&str]) -> Option<Vec<u8>> {
     for path in paths {
         if Path::new(path).exists() {
             if let Ok(bytes) = std::fs::read(path) {
                 return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn try_load_windows_font(filenames: &[&str]) -> Option<Vec<u8>> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    let windir = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    dirs.push(windir.join("Fonts"));
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(
+            std::path::PathBuf::from(local)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Fonts"),
+        );
+    }
+    for dir in dirs {
+        if !dir.exists() {
+            continue;
+        }
+        for name in filenames {
+            let candidate = dir.join(name);
+            if candidate.exists() {
+                if let Ok(bytes) = std::fs::read(&candidate) {
+                    return Some(bytes);
+                }
             }
         }
     }
@@ -192,36 +224,56 @@ fn configure_fonts(ctx: &egui::Context) {
 
     // Unicode fallback fonts (Tamil, CJK, Emoji)
     let mut fallbacks: Vec<String> = Vec::new();
-    let fallback_candidates: &[(&str, &[&str])] = &[
-        (
-            "noto_tamil",
-            &[
-                "/usr/share/fonts/noto/NotoSansTamil-Regular.ttf",
-                "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
-            ],
-        ),
-        (
-            "noto_cjk",
-            &[
-                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            ],
-        ),
-        (
-            "noto_emoji",
-            &[
-                "/usr/share/fonts/noto/NotoColorEmoji.ttf",
-                "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
-            ],
-        ),
-    ];
+    #[cfg(not(windows))]
+    {
+        let fallback_candidates: &[(&str, &[&str])] = &[
+            (
+                "noto_tamil",
+                &[
+                    "/usr/share/fonts/noto/NotoSansTamil-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
+                ],
+            ),
+            (
+                "noto_cjk",
+                &[
+                    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                ],
+            ),
+            (
+                "noto_emoji",
+                &[
+                    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+                ],
+            ),
+        ];
 
-    for (name, paths) in fallback_candidates {
-        if let Some(bytes) = try_load_font(paths) {
-            fonts
-                .font_data
-                .insert((*name).to_owned(), Arc::new(FontData::from_owned(bytes)));
-            fallbacks.push((*name).to_owned());
+        for (name, paths) in fallback_candidates {
+            if let Some(bytes) = try_load_font(paths) {
+                fonts
+                    .font_data
+                    .insert((*name).to_owned(), Arc::new(FontData::from_owned(bytes)));
+                fallbacks.push((*name).to_owned());
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let win_fallbacks: &[(&str, &[&str])] = &[
+            ("win_tamil", &["Nirmala.ttf", "NirmalaB.ttf", "latha.ttf"]),
+            ("win_cjk", &["YuGothR.ttc", "msyh.ttc", "malgun.ttf"]),
+            ("win_emoji", &["seguiemj.ttf", "seguisym.ttf"]),
+            ("win_segoe", &["segoeui.ttf", "segoeuib.ttf"]),
+        ];
+        for (name, files) in win_fallbacks {
+            if let Some(bytes) = try_load_windows_font(files) {
+                fonts
+                    .font_data
+                    .insert((*name).to_owned(), Arc::new(FontData::from_owned(bytes)));
+                fallbacks.push((*name).to_owned());
+            }
         }
     }
 

@@ -30,6 +30,12 @@ zbus = "5"
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.16"
 souvlaki = "0.8"
+raw-window-handle = "0.6"
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 
 [profile.dev]
 opt-level = 1

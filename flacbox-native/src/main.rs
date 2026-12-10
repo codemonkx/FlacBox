@@ -7,7 +7,7 @@ mod library_store;
 mod library_watcher;
 mod ui;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use audio::AudioEngine;
 use ui::{app_shell::FlacBoxApp, theme::apply_figcraft_theme};
@@ -20,6 +20,16 @@ pub fn ipc_socket_path() -> PathBuf {
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
     PathBuf::from(format!("/tmp/flacbox-{sanitized}.sock"))
+}
+
+#[cfg(windows)]
+pub fn windows_pipe_name() -> String {
+    let user = std::env::var("USERNAME").unwrap_or_else(|_| "default".to_string());
+    let sanitized: String = user
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    format!(r"\\.\pipe\flacbox-{sanitized}")
 }
 
 fn collect_cli_audio_paths() -> Vec<String> {
@@ -46,6 +56,17 @@ fn collect_cli_audio_paths() -> Vec<String> {
         .collect()
 }
 
+fn load_window_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../assets/icon.png");
+    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
 fn main() -> eframe::Result<()> {
     let initial_files = collect_cli_audio_paths();
 
@@ -69,17 +90,38 @@ fn main() -> eframe::Result<()> {
         UnixListener::bind(&sock_path).ok()
     };
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let ipc_listener = {
+        use std::io::Write;
+
+        let pipe_name = windows_pipe_name();
+        if let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(&pipe_name) {
+            let _ = writeln!(pipe, "RAISE");
+            for file in &initial_files {
+                let _ = writeln!(pipe, "OPEN:{file}");
+            }
+            let _ = pipe.flush();
+            return Ok(());
+        }
+        Some(pipe_name)
+    };
+
+    #[cfg(not(any(unix, windows)))]
     let ipc_listener: Option<()> = None;
 
     let audio = AudioEngine::new();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("FlacBox")
+        .with_decorations(false)
+        .with_transparent(!cfg!(windows))
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([960.0, 640.0]);
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("FlacBox")
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([960.0, 640.0]),
+        viewport,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

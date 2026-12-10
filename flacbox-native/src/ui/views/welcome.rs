@@ -50,7 +50,7 @@ pub fn render_welcome(ui: &mut egui::Ui) -> Option<ViewAction> {
                 .corner_radius(theme::card_rounding())
                 .inner_margin(Margin::same(20))
                 .show(ui, |ui| {
-                    ui.set_max_width(440.0);
+                    ui.set_max_width(580.0);
                     ui.label(
                         RichText::new("Supported Formats")
                             .size(theme::TEXT_SECTION)
@@ -66,11 +66,14 @@ pub fn render_welcome(ui: &mut egui::Ui) -> Option<ViewAction> {
                                 .corner_radius(CornerRadius::same(14))
                                 .inner_margin(Margin::symmetric(12, 5))
                                 .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(fmt)
-                                            .size(theme::TEXT_META)
-                                            .strong()
-                                            .color(theme::INK_SOFT),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(fmt)
+                                                .size(theme::TEXT_META)
+                                                .strong()
+                                                .color(theme::INK_SOFT),
+                                        )
+                                        .wrap_mode(egui::TextWrapMode::Extend),
                                     );
                                 });
                         }
@@ -78,30 +81,37 @@ pub fn render_welcome(ui: &mut egui::Ui) -> Option<ViewAction> {
                 });
 
             ui.add_space(24.0);
-            ui.horizontal(|ui| {
-                let btn_folder = egui::Button::new(
-                    RichText::new("Import Music Folder")
-                        .size(theme::TEXT_NAV)
-                        .strong()
-                        .color(theme::INK),
-                )
-                .min_size(egui::vec2(200.0, 42.0))
-                .corner_radius(CornerRadius::same(10));
-                if ui.add(btn_folder).clicked() {
-                    action = Some(ViewAction::ImportFolder);
-                }
+            let btn_spacing = 12.0_f32;
+            let row_w = 200.0 + btn_spacing + 140.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(row_w, 42.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = btn_spacing;
+                    let btn_folder = egui::Button::new(
+                        RichText::new("Import Music Folder")
+                            .size(theme::TEXT_NAV)
+                            .strong()
+                            .color(theme::INK),
+                    )
+                    .min_size(egui::vec2(200.0, 42.0))
+                    .corner_radius(CornerRadius::same(10));
+                    if ui.add(btn_folder).clicked() {
+                        action = Some(ViewAction::ImportFolder);
+                    }
 
-                let btn_files = egui::Button::new(
-                    RichText::new("Import Files")
-                        .size(theme::TEXT_NAV)
-                        .color(theme::INK_SOFT),
-                )
-                .min_size(egui::vec2(140.0, 42.0))
-                .corner_radius(CornerRadius::same(10));
-                if ui.add(btn_files).clicked() {
-                    action = Some(ViewAction::ImportFiles);
-                }
-            });
+                    let btn_files = egui::Button::new(
+                        RichText::new("Import Files")
+                            .size(theme::TEXT_NAV)
+                            .color(theme::INK_SOFT),
+                    )
+                    .min_size(egui::vec2(140.0, 42.0))
+                    .corner_radius(CornerRadius::same(10));
+                    if ui.add(btn_files).clicked() {
+                        action = Some(ViewAction::ImportFiles);
+                    }
+                },
+            );
 
             ui.add_space(14.0);
             ui.label(

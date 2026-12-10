@@ -1,10 +1,8 @@
 pub mod album_art;
 pub mod app_shell;
-pub mod karaoke;
 pub mod karaoke_compat;
 pub mod lyrics_view;
 pub mod sidebar;
-pub mod sliders;
 pub mod theme;
 pub mod transport_bar;
 pub mod up_next;

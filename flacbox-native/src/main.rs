@@ -1,8 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[path = "../../src-tauri/src/audio.rs"]
 mod audio;
-#[path = "../../src-tauri/src/bitperfect.rs"]
 mod bitperfect;
 mod desktop_media;
 mod library_store;

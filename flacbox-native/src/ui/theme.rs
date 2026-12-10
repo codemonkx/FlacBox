@@ -6,37 +6,28 @@ use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke,
 // Surfaces (from design/FlacBox.figcraft frames 449-3110 & src/index.css)
 pub const CANVAS: Color32 = Color32::from_rgb(0x1C, 0x1C, 0x1E);
 pub const SIDEBAR: Color32 = Color32::from_rgb(0x23, 0x23, 0x26);
-pub const BAR: Color32 = Color32::from_rgb(0x26, 0x26, 0x29);
 pub const RAISED: Color32 = Color32::from_rgb(0x34, 0x34, 0x38);
 pub const TRACK: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3E);
 pub const BADGE: Color32 = Color32::from_rgb(0x32, 0x32, 0x36);
-pub const LYRICS_BG: Color32 = Color32::from_rgb(0x0F, 0x09, 0x1A);
-pub const UPNEXT_BG: Color32 = Color32::from_rgba_premultiplied(0x16, 0x16, 0x1B, 0xFA);
-pub const SETTINGS_CARD: Color32 = Color32::from_rgb(0x25, 0x25, 0x28);
 
 // Ink
 pub const INK: Color32 = Color32::WHITE;
 pub const INK_SOFT: Color32 = Color32::from_rgb(0xF5, 0xF5, 0xF7);
-pub const INK_MUTED: Color32 = Color32::from_rgb(0xE5, 0xE5, 0xEA);
 pub const INK_DIM: Color32 = Color32::from_rgb(0xA1, 0xA1, 0xAA);
 pub const INK_FAINT: Color32 = Color32::from_rgb(0x8E, 0x8E, 0x93);
-pub const INK_GHOST: Color32 = Color32::from_rgb(0xB8, 0xB8, 0xC0);
 pub const CODEC: Color32 = Color32::from_rgb(0xD1, 0xD1, 0xD6);
 
 // Accent
 pub const ACCENT: Color32 = Color32::from_rgb(0xD4, 0x1C, 0x3B);
 pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(0xFA, 0x24, 0x3C);
-pub const ACCENT_PROGRESS: Color32 = Color32::from_rgb(0xFA, 0x2D, 0x48);
-pub const ACCENT_ICON: Color32 = Color32::from_rgb(0xFF, 0x4D, 0x6A);
 
 // Traffic lights
 pub const WIN_CLOSE: Color32 = Color32::from_rgb(0xFF, 0x5F, 0x57);
 pub const WIN_MIN: Color32 = Color32::from_rgb(0xFE, 0xBC, 0x2E);
 pub const WIN_MAX: Color32 = Color32::from_rgb(0x28, 0xC8, 0x40);
 
-// Hairlines and glass (premultiplied white at alpha 20, 26, 36, 15, 13, 18)
+// Hairlines and glass (premultiplied white at alpha 20, 36, 15, 13, 18)
 pub const LINE: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
-pub const LINE_STRONG: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
 pub const LINE_BRIGHT: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
 pub const GLASS: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
 pub const GLASS_SOFT: Color32 = Color32::from_rgba_premultiplied(13, 13, 13, 13);
@@ -44,22 +35,14 @@ pub const GLASS_STRONG: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 1
 
 // Radii
 pub const RADIUS_CARD: f32 = 12.0;
-pub const RADIUS_SHELL: f32 = 16.0;
-pub const RADIUS_PILL: f32 = 999.0;
 
 // Type scale (Figcraft frames 449 / 2219)
-pub const TEXT_APP: f32 = 20.0;
 pub const TEXT_PAGE: f32 = 28.0;
 pub const TEXT_HERO: f32 = 32.0;
 pub const TEXT_SECTION: f32 = 20.0;
 pub const TEXT_NAV: f32 = 14.0;
 pub const TEXT_BODY: f32 = 13.0;
 pub const TEXT_META: f32 = 12.0;
-pub const TEXT_MICRO: f32 = 11.0;
-
-pub fn shell_rounding() -> CornerRadius {
-    CornerRadius::same(RADIUS_SHELL as u8)
-}
 
 pub fn card_rounding() -> CornerRadius {
     CornerRadius::same(RADIUS_CARD as u8)

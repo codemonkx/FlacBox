@@ -20,12 +20,6 @@ use super::{
     theme,
 };
 
-#[derive(Clone, Debug)]
-pub struct LyricLine {
-    pub time_ms: Option<u64>,
-    pub text: String,
-}
-
 pub enum LyricsAction {
     Close,
     TogglePlay,
@@ -97,42 +91,6 @@ impl LyricsViewState {
     pub fn set_skip_direction(&mut self, dir: i8) {
         self.pending_skip_dir = if dir < 0 { -1 } else { 1 };
     }
-}
-
-pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
-    let mut lines = Vec::new();
-    for raw_line in raw.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix('[') {
-            if let Some((tag, text)) = rest.split_once(']') {
-                if let Some(ms) = parse_lrc_timestamp(tag) {
-                    let clean = text.trim();
-                    if !clean.is_empty() {
-                        lines.push(LyricLine {
-                            time_ms: Some(ms),
-                            text: clean.to_string(),
-                        });
-                    }
-                    continue;
-                }
-            }
-        }
-        lines.push(LyricLine {
-            time_ms: None,
-            text: trimmed.to_string(),
-        });
-    }
-    lines
-}
-
-fn parse_lrc_timestamp(tag: &str) -> Option<u64> {
-    let (min_s, sec_s) = tag.split_once(':')?;
-    let mins: u64 = min_s.trim().parse().ok()?;
-    let secs: f64 = sec_s.trim().parse().ok()?;
-    Some(mins * 60_000 + (secs * 1000.0).round() as u64)
 }
 
 #[allow(clippy::too_many_arguments)]

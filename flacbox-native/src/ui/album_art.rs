@@ -29,20 +29,6 @@ pub enum ArtVariant {
 }
 
 impl ArtVariant {
-    pub const ALL: [ArtVariant; 11] = [
-        ArtVariant::Sunset,
-        ArtVariant::Blonde,
-        ArtVariant::Currents,
-        ArtVariant::AfterHours,
-        ArtVariant::Orange,
-        ArtVariant::Spaces,
-        ArtVariant::Violet,
-        ArtVariant::Gold,
-        ArtVariant::Mint,
-        ArtVariant::Ember,
-        ArtVariant::Ocean,
-    ];
-
     pub fn from_str(s: &str) -> Self {
         match s {
             "sunset" => Self::Sunset,

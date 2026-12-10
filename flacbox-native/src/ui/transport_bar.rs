@@ -767,18 +767,6 @@ fn paint_tiny_lock_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
     );
 }
 
-fn paint_tiny_lossless_wave(painter: &egui::Painter, c: Pos2) {
-    let color = Color32::from_white_alpha(160);
-    for (idx, h) in [3.5_f32, 6.5, 9.0, 6.5, 3.5].iter().enumerate() {
-        let bx = c.x - 5.2 + idx as f32 * 2.5;
-        painter.rect_filled(
-            Rect::from_center_size(Pos2::new(bx, c.y), egui::vec2(1.3, *h)),
-            0.65,
-            color,
-        );
-    }
-}
-
 fn pill_play_pause_btn(ui: &mut egui::Ui, center: Pos2, playing: bool) -> bool {
     let rect = Rect::from_center_size(center, egui::vec2(28.0, 28.0));
     let resp = ui.interact(rect, ui.id().with("pill_play_pause"), Sense::click());

@@ -17,7 +17,6 @@ use walkdir::WalkDir;
 
 pub const STATE_VERSION: u32 = 1;
 pub const DB_VERSION: i64 = 1;
-pub const COVER_SIZE_GRID: u32 = 280;
 pub const COVER_SIZE_LARGE: u32 = 720;
 
 const AUDIO_EXTS: &[&str] = &["flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "alac", "aiff"];
@@ -55,7 +54,6 @@ pub struct ScannedTrack {
 
 #[derive(Clone, Debug)]
 pub struct AlbumInfo {
-    pub id: String,
     pub title: String,
     pub artist: String,
     pub first_track_path: String,
@@ -72,7 +70,6 @@ pub struct ArtistInfo {
     pub name: String,
     pub track_count: usize,
     pub album_count: usize,
-    pub art: String,
     pub cover_file: Option<String>,
 }
 
@@ -700,7 +697,6 @@ pub fn build_albums(tracks: &[ScannedTrack]) -> Vec<AlbumInfo> {
         let entry = map.entry(key.clone()).or_insert_with(|| {
             order.push(key.clone());
             AlbumInfo {
-                id: t.album.clone(),
                 title: t.album.clone(),
                 artist: t.album_artist.clone().unwrap_or_else(|| {
                     t.artist
@@ -744,7 +740,6 @@ pub fn build_artists(tracks: &[ScannedTrack]) -> Vec<ArtistInfo> {
                     name: name.to_string(),
                     track_count: 0,
                     album_count: 0,
-                    art: t.art.clone(),
                     cover_file: t.cover_file.clone(),
                 },
                 HashSet::new(),

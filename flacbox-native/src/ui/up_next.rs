@@ -1,4 +1,4 @@
-use egui::{CornerRadius, Frame, Margin, Order, Pos2, Rect, RichText, Sense, Stroke};
+use egui::{CornerRadius, Frame, Margin, Order, Pos2, RichText, Sense, Stroke};
 
 use crate::library_store::{format_codec_badge, format_duration, ScannedTrack};
 

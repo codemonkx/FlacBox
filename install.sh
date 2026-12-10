@@ -109,10 +109,7 @@ if [ -x "$ROOT_DIR/flacbox-native/target/release/flacbox" ]; then
   BIN_SRC="$ROOT_DIR/flacbox-native/target/release/flacbox"
 fi
 
-ICON_SRC="$ROOT_DIR/src-tauri/icons/128x128@2x.png"
-if [ ! -f "$ICON_SRC" ]; then
-  ICON_SRC="$ROOT_DIR/src-tauri/icons/icon.png"
-fi
+ICON_SRC="$ROOT_DIR/flacbox-native/assets/icon.png"
 
 LOCAL_BIN="$HOME/.local/bin/flacbox"
 LOCAL_ICON="$HOME/.local/share/icons/hicolor/256x256/apps/flacbox.png"

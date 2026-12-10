@@ -1812,13 +1812,6 @@ impl eframe::App for FlacBoxApp {
                     self.active_view = NavView::Recent;
                 }
                 ViewAction::SelectArtist(artist) => self.selected_artist = Some(artist),
-                ViewAction::TogglePlay => self.toggle_play_or_start(),
-                ViewAction::PrevTrack => self.play_prev(),
-                ViewAction::NextTrack => self.play_next(),
-                ViewAction::SeekMs(ms) => {
-                    let _ = self.audio.seek(ms);
-                }
-                ViewAction::OpenLyrics => self.set_lyrics_open(true),
                 ViewAction::SetBitPerfect { enabled, mode } => {
                     self.bit_perfect = enabled;
                     if let Some(m) = mode {

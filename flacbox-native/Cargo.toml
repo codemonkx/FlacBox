@@ -9,8 +9,6 @@ eframe = { version = "0.31", default-features = false, features = ["wgpu", "glow
 egui = "0.31"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 rfd = "0.15"
-tray-icon = "0.19"
-souvlaki = "0.8"
 
 # Core audio & library dependencies (zero Tauri / WebKitGTK)
 symphonia = { version = "0.5", features = ["isomp4", "alac", "aac", "vorbis", "flac", "mp3", "pcm", "adpcm"] }
@@ -31,6 +29,7 @@ zbus = "5"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.16"
+souvlaki = "0.8"
 
 [profile.dev]
 opt-level = 1

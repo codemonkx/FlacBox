@@ -28,7 +28,7 @@ impl LibraryWatcher {
             .name("flacbox-watcher".to_string())
             .spawn(move || {
                 let mut current_folders: Vec<String> = Vec::new();
-                let mut watcher: Option<RecommendedWatcher> = None;
+                let mut _watcher: Option<RecommendedWatcher> = None;
                 let (fs_tx, fs_rx) = mpsc::channel::<notify::Result<Event>>();
                 let mut debounce_deadline: Option<Instant> = None;
 
@@ -37,7 +37,7 @@ impl LibraryWatcher {
                     while let Ok(new_folders) = folders_rx.try_recv() {
                         if new_folders != current_folders {
                             current_folders = new_folders;
-                            watcher = build_watcher(&current_folders, fs_tx.clone());
+                            _watcher = build_watcher(&current_folders, fs_tx.clone());
                         }
                     }
 

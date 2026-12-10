@@ -1927,9 +1927,28 @@ impl eframe::App for FlacBoxApp {
                     let _ = self.audio.set_replay_gain_mode(rg);
                 }
                 ViewAction::RemoveWatchedFolder(folder) => {
-                    let _ = remove_watched_folder(&folder);
+                    let removed = remove_watched_folder(&folder).unwrap_or_default();
                     self.watched_folders.retain(|f| f != &folder);
                     self.watcher.set_folders(&self.watched_folders);
+                    if self.watched_folders.is_empty() {
+                        self.tracks.clear();
+                    } else if !removed.is_empty() {
+                        self.tracks.retain(|t| !removed.contains(&t.path));
+                    }
+                    self.rebuild_indexes();
+                    if let Some(sel_album) = self.selected_album.as_deref() {
+                        if !self.albums.iter().any(|a| a.title == sel_album) {
+                            self.selected_album = None;
+                            self.album_origin_rect = None;
+                            self.album_detail_open = false;
+                            self.album_detail_t = 0.0;
+                        }
+                    }
+                    if let Some(sel_artist) = self.selected_artist.as_deref() {
+                        if !self.artists.iter().any(|a| a.name == sel_artist) {
+                            self.selected_artist = None;
+                        }
+                    }
                 }
                 ViewAction::RescanLibrary => self.trigger_rescan(ctx),
                 ViewAction::PruneMissingTracks => {

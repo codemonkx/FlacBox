@@ -38,6 +38,9 @@ impl LibraryWatcher {
                         if new_folders != current_folders {
                             current_folders = new_folders;
                             _watcher = build_watcher(&current_folders, fs_tx.clone());
+                            if current_folders.is_empty() {
+                                debounce_deadline = None;
+                            }
                         }
                     }
 

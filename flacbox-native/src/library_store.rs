@@ -323,7 +323,7 @@ pub fn incremental_sync() -> Result<IncrementalSyncResult, String> {
 
     let mut removed_paths = Vec::new();
     for p in &existing_paths {
-        if !Path::new(p).exists() {
+        if !Path::new(p).exists() || !is_under_any_watched(p, &watched) {
             removed_paths.push(p.clone());
         }
     }
@@ -757,11 +757,44 @@ pub fn build_artists(tracks: &[ScannedTrack]) -> Vec<ArtistInfo> {
     artists
 }
 
-pub fn remove_watched_folder(folder: &str) -> Result<(), String> {
-    let conn = open_db()?;
+fn is_under_any_watched(track_path: &str, watched: &[String]) -> bool {
+    let tp = Path::new(track_path);
+    watched.iter().any(|dir| tp.starts_with(Path::new(dir)))
+}
+
+pub fn remove_watched_folder(folder: &str) -> Result<Vec<String>, String> {
+    let mut conn = open_db()?;
     conn.execute("DELETE FROM watched_folders WHERE path = ?1", params![folder])
         .map_err(|e| e.to_string())?;
-    Ok(())
+    let remaining = load_watched_folders(&conn);
+
+    let mut removed = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT path FROM tracks")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for p in rows.flatten() {
+            if remaining.is_empty() || !is_under_any_watched(&p, &remaining) {
+                removed.push(p);
+            }
+        }
+    }
+
+    if remaining.is_empty() {
+        conn.execute("DELETE FROM tracks", [])
+            .map_err(|e| e.to_string())?;
+    } else if !removed.is_empty() {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for p in &removed {
+            let _ = tx.execute("DELETE FROM tracks WHERE path = ?1", params![p]);
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+
+    Ok(removed)
 }
 
 pub fn prune_missing_tracks() -> Result<Vec<String>, String> {
@@ -805,10 +838,36 @@ pub fn rebuild_artwork_cache() -> Result<Vec<ScannedTrack>, String> {
     clear_cover_cache()?;
     let watched: Vec<String>;
     {
-        let conn = open_db()?;
+        let mut conn = open_db()?;
+        watched = load_watched_folders(&conn);
+        if watched.is_empty() {
+            conn.execute("DELETE FROM tracks", [])
+                .map_err(|e| e.to_string())?;
+            return Ok(Vec::new());
+        }
+        let mut unwatched = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT path FROM tracks")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for p in rows.flatten() {
+                if !is_under_any_watched(&p, &watched) {
+                    unwatched.push(p);
+                }
+            }
+        }
+        if !unwatched.is_empty() {
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            for p in &unwatched {
+                let _ = tx.execute("DELETE FROM tracks WHERE path = ?1", params![p]);
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+        }
         conn.execute("UPDATE tracks SET cover_file = NULL", [])
             .map_err(|e| e.to_string())?;
-        watched = load_watched_folders(&conn);
     }
 
     let mut all_paths: HashSet<PathBuf> = HashSet::new();
@@ -820,14 +879,6 @@ pub fn rebuild_artwork_cache() -> Result<Vec<ScannedTrack>, String> {
                 if ep.is_file() && is_audio_file(ep) {
                     all_paths.insert(ep.to_path_buf());
                 }
-            }
-        }
-    }
-    if let Ok(lib) = load_library() {
-        for t in lib.tracks {
-            let p = PathBuf::from(&t.path);
-            if p.is_file() && is_audio_file(&p) {
-                all_paths.insert(p);
             }
         }
     }

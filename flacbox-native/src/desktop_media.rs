@@ -435,8 +435,11 @@ mod linux_mpris {
 
         pub fn poll_commands(&self) -> Vec<MediaCmd> {
             let mut out = Vec::new();
-            while let Ok(cmd) = self.rx.try_recv() {
-                out.push(cmd);
+            for _ in 0..32 {
+                match self.rx.try_recv() {
+                    Ok(cmd) => out.push(cmd),
+                    Err(_) => break,
+                }
             }
             out
         }
@@ -448,31 +451,46 @@ mod linux_mpris {
         }
 
         pub fn update(&mut self, next: MediaState) {
-            {
-                let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                *guard = next.clone();
-            }
-
-            if next.playing != self.last_sent.playing || next.has_track != self.last_sent.has_track
-            {
-                let _ = self.notify_tx.send(NotifyEvent::PlaybackStatus);
-            }
-            if next.title != self.last_sent.title
+            let status_changed = next.playing != self.last_sent.playing
+                || next.has_track != self.last_sent.has_track;
+            let meta_changed = next.title != self.last_sent.title
                 || next.artist != self.last_sent.artist
                 || next.album != self.last_sent.album
                 || next.duration_ms != self.last_sent.duration_ms
                 || next.art_path != self.last_sent.art_path
-                || next.has_track != self.last_sent.has_track
+                || next.has_track != self.last_sent.has_track;
+            let vol_changed = (next.volume - self.last_sent.volume).abs() > 0.005;
+            let shuffle_changed = next.shuffle != self.last_sent.shuffle;
+            let repeat_changed = next.repeat != self.last_sent.repeat;
+            let pos_changed = next.position_ms.abs_diff(self.last_sent.position_ms) >= 250;
+
+            if !status_changed
+                && !meta_changed
+                && !vol_changed
+                && !shuffle_changed
+                && !repeat_changed
+                && !pos_changed
             {
+                return;
+            }
+
+            if let Ok(mut guard) = self.state.try_lock() {
+                *guard = next.clone();
+            }
+
+            if status_changed {
+                let _ = self.notify_tx.send(NotifyEvent::PlaybackStatus);
+            }
+            if meta_changed {
                 let _ = self.notify_tx.send(NotifyEvent::Metadata);
             }
-            if (next.volume - self.last_sent.volume).abs() > 0.005 {
+            if vol_changed {
                 let _ = self.notify_tx.send(NotifyEvent::Volume);
             }
-            if next.shuffle != self.last_sent.shuffle {
+            if shuffle_changed {
                 let _ = self.notify_tx.send(NotifyEvent::Shuffle);
             }
-            if next.repeat != self.last_sent.repeat {
+            if repeat_changed {
                 let _ = self.notify_tx.send(NotifyEvent::LoopStatus);
             }
 

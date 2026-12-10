@@ -157,7 +157,10 @@ impl CoverTextureCache {
 
     /// Drain newly decoded images from the worker thread and upload them to the GPU.
     pub fn poll_uploads(&mut self, ctx: &egui::Context, allow_negative_cache: bool) {
-        while let Ok(done) = self.result_rx.try_recv() {
+        for i in 0..8 {
+            let Ok(done) = self.result_rx.try_recv() else {
+                break;
+            };
             if done.key.epoch != self.epoch {
                 continue;
             }
@@ -171,6 +174,9 @@ impl CoverTextureCache {
                 self.insert_lru(done.key, handle);
             } else if allow_negative_cache {
                 self.failed.insert(done.key);
+            }
+            if i == 7 {
+                ctx.request_repaint();
             }
         }
     }

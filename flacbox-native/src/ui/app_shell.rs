@@ -497,10 +497,14 @@ impl FlacBoxApp {
     fn poll_ipc(&mut self, ctx: &egui::Context) {
         let mut raised = false;
         let mut files = Vec::new();
-        while let Ok(cmd) = self.ipc_rx.try_recv() {
-            match cmd {
-                IpcCmd::Raise => raised = true,
-                IpcCmd::OpenFile(p) => files.push(p),
+        for i in 0..32 {
+            match self.ipc_rx.try_recv() {
+                Ok(IpcCmd::Raise) => raised = true,
+                Ok(IpcCmd::OpenFile(p)) => files.push(p),
+                Err(_) => break,
+            }
+            if i == 31 {
+                ctx.request_repaint();
             }
         }
         if self.library_loaded && !self.pending_open_files.is_empty() {
@@ -807,7 +811,13 @@ impl FlacBoxApp {
     }
 
     fn poll_background(&mut self, ctx: &egui::Context) {
-        while let Ok(ev) = self.bg_rx.try_recv() {
+        for i in 0..64 {
+            let Ok(ev) = self.bg_rx.try_recv() else {
+                break;
+            };
+            if i == 63 {
+                ctx.request_repaint();
+            }
             match ev {
                 BgEvent::Loaded {
                     tracks,
@@ -917,7 +927,13 @@ impl FlacBoxApp {
                 }
             }
         }
-        while let Ok(batch) = self.sync_rx.try_recv() {
+        for i in 0..64 {
+            let Ok(batch) = self.sync_rx.try_recv() else {
+                break;
+            };
+            if i == 63 {
+                ctx.request_repaint();
+            }
             let mut added = 0usize;
             let mut removed = 0usize;
             if !batch.removed_paths.is_empty() {
@@ -1222,6 +1238,8 @@ impl eframe::App for FlacBoxApp {
                 100
             };
             ctx.request_repaint_after(Duration::from_millis(interval_ms));
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(2));
         }
 
         let mut sidebar_action = None;
